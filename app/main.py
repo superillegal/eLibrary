@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.api import auth
+from app.api import catalog
 from app.core.config import Settings
 from app.db.migrations import upgrade_schema
 from app.db.session import build_engine
@@ -43,6 +44,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse(status_code=422, content={"detail": details})
 
     application.include_router(auth.router, prefix="/api")
+    application.include_router(catalog.router, prefix="/api")
     return application
 
 

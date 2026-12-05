@@ -1,0 +1,123 @@
+from collections import defaultdict
+
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.exc import StaleDataError
+
+from app.models import Author, Book, Category
+from app.schemas.catalog import (
+    AuthorCreate,
+    AuthorOut,
+    AuthorPatch,
+    CategoryCreate,
+    CategoryOut,
+    CategoryPatch,
+)
+
+
+async def commit_catalog_change(session: AsyncSession, conflict: str) -> None:
+    try:
+        await session.commit()
+    except (IntegrityError, StaleDataError) as error:
+        await session.rollback()
+        raise HTTPException(409, conflict) from error
+
+
+async def get_author(session: AsyncSession, author_id: int) -> Author:
+    author = await session.get(Author, author_id)
+    if author is None:
+        raise HTTPException(404, "Author not found")
+    return author
+
+
+async def get_category(session: AsyncSession, category_id: int) -> Category:
+    category = await session.get(Category, category_id)
+    if category is None:
+        raise HTTPException(404, "Category not found")
+    return category
+
+
+async def authors_with_categories(
+    session: AsyncSession, authors: list[Author]
+) -> list[AuthorOut]:
+    # Fetch distinct categories for the whole page in one query.
+    statement = (
+        select(Book.author_id, Category)
+        .join(Category, Book.category_id == Category.id)
+        .where(Book.author_id.in_([author.id for author in authors]))
+        .distinct()
+        .order_by(Category.id)
+    )
+    categories: dict[int, list[CategoryOut]] = defaultdict(list)
+    for author_id, category in await session.execute(statement):
+        categories[author_id].append(CategoryOut.model_validate(category))
+    return [
+        AuthorOut(
+            id=author.id,
+            full_name=author.full_name,
+            birth_year=author.birth_year,
+            categories=categories[author.id],
+        )
+        for author in authors
+    ]
+
+
+async def list_authors(
+    session: AsyncSession, offset: int, limit: int
+) -> list[AuthorOut]:
+    statement = select(Author).order_by(Author.id).offset(offset).limit(limit)
+    authors = list(await session.scalars(statement))
+    return await authors_with_categories(session, authors)
+
+
+async def create_author(session: AsyncSession, data: AuthorCreate) -> AuthorOut:
+    author = Author(**data.model_dump())
+    session.add(author)
+    await commit_catalog_change(session, "Author already exists")
+    return AuthorOut(id=author.id, categories=[], **data.model_dump())
+
+
+async def update_author(
+    session: AsyncSession, author_id: int, data: AuthorPatch
+) -> AuthorOut:
+    author = await get_author(session, author_id)
+    for field, value in data.model_dump(exclude_unset=True).items():
+        setattr(author, field, value)
+    await commit_catalog_change(session, "Author already exists")
+    return (await authors_with_categories(session, [author]))[0]
+
+
+async def delete_author(session: AsyncSession, author_id: int) -> None:
+    await session.delete(await get_author(session, author_id))
+    await commit_catalog_change(session, "Author is used by a book")
+
+
+async def list_categories(
+    session: AsyncSession, offset: int, limit: int
+) -> list[Category]:
+    statement = select(Category).order_by(Category.id).offset(offset).limit(limit)
+    return list(await session.scalars(statement))
+
+
+async def create_category(session: AsyncSession, data: CategoryCreate) -> Category:
+    category = Category(name=data.name)
+    session.add(category)
+    await commit_catalog_change(session, "Category already exists")
+    return category
+
+
+async def update_category(
+    session: AsyncSession, category_id: int, data: CategoryPatch
+) -> Category:
+    category = await get_category(session, category_id)
+    if data.name is not None:
+        category.name = data.name
+    await commit_catalog_change(session, "Category already exists")
+    return category
+
+
+async def delete_category(session: AsyncSession, category_id: int) -> None:
+    await session.delete(await get_category(session, category_id))
+    await commit_catalog_change(session, "Category is used by a book")
