@@ -214,14 +214,19 @@ onMounted(reload)
           {{ labels[tab].list }}
           <span class="muted">({{ entries.length }})</span>
         </h2>
-        <button
-          class="btn primary"
-          type="button"
-          :disabled="missingParents"
-          @click="openEditor()"
-        >
-          {{ labels[tab].add }}
-        </button>
+        <div class="manage-actions">
+          <RouterLink v-if="tab === 'books'" to="/discover" class="btn ghost"
+            >Импорт из Open Library</RouterLink
+          >
+          <button
+            class="btn primary"
+            type="button"
+            :disabled="missingParents"
+            @click="openEditor()"
+          >
+            {{ labels[tab].add }}
+          </button>
+        </div>
       </div>
       <p v-if="missingParents" class="parent-hint">
         Чтобы добавить книгу, сначала создайте

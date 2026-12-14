@@ -1,12 +1,13 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import httpx
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app.api import auth
+from app.api import auth, open_library
 from app.api import recommendations
 from app.api import reviews
 from app.api import favorites
@@ -15,6 +16,7 @@ from app.api import catalog
 from app.core.config import Settings
 from app.db.migrations import upgrade_schema
 from app.db.session import build_engine
+from app.services.open_library import OpenLibrary
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -29,7 +31,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             application.state.session_factory = async_sessionmaker(
                 engine, expire_on_commit=False
             )
-            yield
+            async with httpx.AsyncClient(
+                base_url="https://openlibrary.org",
+                headers={"User-Agent": "Pereplet-Educational-Library/1.0"},
+                timeout=httpx.Timeout(8.0, connect=3.0),
+            ) as client:
+                application.state.open_library = OpenLibrary(client)
+                yield
         finally:
             await engine.dispose()
 
@@ -53,6 +61,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(favorites.router, prefix="/api")
     application.include_router(reviews.router, prefix="/api")
     application.include_router(recommendations.router, prefix="/api")
+    application.include_router(open_library.router)
     return application
 
 

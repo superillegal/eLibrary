@@ -614,6 +614,8 @@ textarea {
   }
   .main-nav {
     order: 3;
+    column-gap: 0.45rem;
+    flex-wrap: wrap;
     justify-content: space-between;
     width: 100%;
     margin-top: 0.45rem;
@@ -623,8 +625,7 @@ textarea {
     font-size: 0.79rem;
   }
   .main-nav svg {
-    display: inline;
-    width: 15px;
+    display: none;
   }
   .page {
     padding-block: 18px 34px;

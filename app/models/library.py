@@ -64,6 +64,10 @@ class Book(Base):
     title: Mapped[str] = mapped_column(String(250))
     description: Mapped[str] = mapped_column(Text)
     publication_year: Mapped[int] = mapped_column(index=True)
+    open_library_id: Mapped[str | None] = mapped_column(
+        String(32), unique=True, index=True
+    )
+    cover_url: Mapped[str | None] = mapped_column(String(255))
     author_id: Mapped[int] = mapped_column(
         ForeignKey("authors.id", ondelete="RESTRICT"), index=True
     )

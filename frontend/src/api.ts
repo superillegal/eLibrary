@@ -23,6 +23,8 @@ export interface Book {
   author_id: number
   category_id: number
   publication_year: number
+  open_library_id?: string | null
+  cover_url?: string | null
   average_rating?: number | null
 }
 export interface Review {
@@ -78,10 +80,12 @@ export function logout() {
   user.value = null
 }
 
-class ApiError extends Error {
+export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    public retryAfter: number | null = null,
+    public localBookId: number | null = null,
   ) {
     super(message)
   }
@@ -108,7 +112,8 @@ async function send<T>(
 ): Promise<T> {
   const headers = new Headers(opts.headers)
   if (token) headers.set('Authorization', 'Bearer ' + token)
-  const response = await fetch('/api' + path, { ...opts, headers })
+  const target = path.startsWith('/open-library/') ? path : '/api' + path
+  const response = await fetch(target, { ...opts, headers })
   if (!response.ok) {
     const messages: Record<number, string> = {
       401: 'Проверьте логин и пароль или войдите снова.',
@@ -122,11 +127,17 @@ async function send<T>(
       typeof error?.detail === 'string' && /[А-Яа-яЁё]/.test(error.detail)
         ? error.detail
         : undefined
+    const wait = response.headers.get('Retry-After')
+    const card = response.headers
+      .get('Location')
+      ?.match(/^\/api\/books\/([1-9]\d*)$/)
     throw new ApiError(
       response.status,
       detail ??
         messages[response.status] ??
         'Ошибка сервера. Попробуйте ещё раз.',
+      wait && /^\d+$/.test(wait) ? Number(wait) : null,
+      card ? Number(card[1]) : null,
     )
   }
   return response.status === 204

@@ -25,6 +25,12 @@ const route = useRoute()
           ><Icon name="catalog" />Каталог</RouterLink
         >
         <RouterLink
+          to="/discover"
+          :class="{ current: route.path === '/discover' }"
+        >
+          <Icon name="search" />Open Library
+        </RouterLink>
+        <RouterLink
           to="/account"
           :class="{ current: route.path === '/account' && !route.query.tab }"
           ><Icon name="bookmark" />Моя полка</RouterLink
@@ -41,7 +47,15 @@ const route = useRoute()
       </nav>
       <RouterLink
         class="btn login-btn"
-        :to="user ? '/account?tab=profile' : '/login'"
+        :to="
+          user
+            ? '/account?tab=profile'
+            : {
+                path: '/login',
+                query:
+                  route.path === '/discover' ? { next: route.fullPath } : {},
+              }
+        "
         ><Icon name="user" />{{ user ? user.first_name : 'Войти' }}</RouterLink
       >
     </div>

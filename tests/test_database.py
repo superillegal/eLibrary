@@ -1,4 +1,6 @@
+from contextlib import closing
 from pathlib import Path
+from sqlite3 import IntegrityError as SQLiteIntegrityError
 from sqlite3 import connect
 
 import pytest
@@ -48,6 +50,52 @@ def test_migration_round_trip(migrated_database: tuple[Path, Config]) -> None:
     command.upgrade(config, "head")
     assert TABLES.issubset(tables_in(path))
     command.check(config)
+
+
+def test_open_library_migration_preserves_reader_data(
+    migrated_database: tuple[Path, Config],
+) -> None:
+    path, config = migrated_database
+    command.downgrade(config, "0001")
+    with closing(connect(path)) as db:
+        db.executescript(
+            """
+            INSERT INTO authors (full_name, birth_year) VALUES ('Автор', 1800);
+            INSERT INTO categories (name) VALUES ('Классика');
+            INSERT INTO users (username, first_name, last_name, password_hash)
+                VALUES ('reader', 'А.', 'Б.', 'hash');
+            INSERT INTO books (title, description, publication_year, author_id, category_id)
+                VALUES ('Книга', 'Текст', 1850, 1, 1), ('Продолжение', 'Текст', 1852, 1, 1);
+            INSERT INTO favorites (user_id, book_id, reading_status)
+                VALUES (1, 2, 'completed');
+            INSERT INTO reviews (user_id, book_id, rating, text)
+                VALUES (1, 2, 5, 'Отзыв');
+            """
+        )
+
+    command.upgrade(config, "0002")
+    with closing(connect(path)) as db:
+        assert db.execute(
+            "SELECT open_library_id, cover_url FROM books"
+        ).fetchall() == [(None, None), (None, None)]
+        with db:
+            db.execute("UPDATE books SET open_library_id = 'OL10W' WHERE id = 1")
+            with pytest.raises(SQLiteIntegrityError):
+                db.execute("UPDATE books SET open_library_id = 'OL10W' WHERE id = 2")
+
+    command.downgrade(config, "0001")
+    with closing(connect(path)) as db:
+        assert db.execute("SELECT id, title FROM books ORDER BY id").fetchall() == [
+            (1, "Книга"),
+            (2, "Продолжение"),
+        ]
+        assert db.execute(
+            "SELECT book_id, reading_status FROM favorites"
+        ).fetchall() == [(2, "completed")]
+        assert db.execute("SELECT book_id, rating, text FROM reviews").fetchall() == [
+            (2, 5, "Отзыв")
+        ]
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
 async def test_sqlite_constraints_and_deletions(

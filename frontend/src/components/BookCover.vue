@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import type { Book } from '../api'
 
 defineProps<{ book: Book; author?: string }>()
+const failedCover = ref('')
 const palette = [
   '#48694e',
   '#914d36',
@@ -12,7 +14,16 @@ const palette = [
 ]
 </script>
 <template>
+  <img
+    v-if="book.cover_url && book.cover_url !== failedCover"
+    class="binding library-cover"
+    :src="book.cover_url"
+    alt=""
+    loading="lazy"
+    @error="failedCover = book.cover_url"
+  />
   <div
+    v-else
     class="binding"
     :style="{ backgroundColor: palette[(book.id - 1) % palette.length] }"
     aria-hidden="true"
@@ -41,6 +52,14 @@ const palette = [
   );
   text-align: center;
   font-family: var(--serif);
+}
+.binding.library-cover {
+  padding: 0;
+  object-fit: contain;
+  width: 100%;
+  max-height: 100%;
+  background: transparent;
+  box-shadow: none;
 }
 .cover-border {
   height: 100%;

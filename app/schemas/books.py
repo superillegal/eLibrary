@@ -33,6 +33,8 @@ class BookOut(OutputModel):
     publication_year: int
     author_id: int
     category_id: int
+    open_library_id: str | None = None
+    cover_url: str | None = None
 
 
 class BookWithRating(BookOut):

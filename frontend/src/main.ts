@@ -18,6 +18,11 @@ const router = createRouter({
       meta: { title: 'Карточка книги' },
     },
     {
+      path: '/discover',
+      component: () => import('./pages/OpenLibrary.vue'),
+      meta: { title: 'Open Library' },
+    },
+    {
       path: '/login',
       component: () => import('./pages/Auth.vue'),
       meta: { title: 'Вход' },
