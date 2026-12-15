@@ -58,6 +58,7 @@ class Book(Base):
             "title", "author_id", "publication_year", name="uq_book_edition"
         ),
         CheckConstraint("publication_year BETWEEN 1 AND 9999", name="ck_book_year"),
+        {"sqlite_autoincrement": True},
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -112,5 +113,6 @@ class Review(Base):
     book_id: Mapped[int] = mapped_column(
         ForeignKey("books.id", ondelete="CASCADE"), index=True
     )
+    updated_order: Mapped[int] = mapped_column(server_default="0")
     rating: Mapped[int]
     text: Mapped[str] = mapped_column(Text)

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { jsonBody, listAll, readableError, request, user } from '../api'
+import { jsonBody, readableError, request, user } from '../api'
 import type {
   Author,
   BookDetail,
@@ -74,10 +74,11 @@ async function load() {
   }
   if (user.value) {
     try {
-      const items = await listAll<Favorite>('/favorites')
+      const items = await request<Favorite[]>(
+        `/favorites?book_id=${encodeURIComponent(bookId)}&limit=1`,
+      )
       if (revision !== turn) return
-      favorite.value =
-        items.find((entry) => entry.book_id === book.value?.id) ?? null
+      favorite.value = items[0] ?? null
       shelfReady.value = true
     } catch (reason) {
       if (revision === turn) favoriteError.value = readableError(reason)

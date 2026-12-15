@@ -1,6 +1,8 @@
 from pydantic import BaseModel
 
 WORK_ID_PATTERN = r"^OL[0-9]{1,16}W$"
+MISSING_DESCRIPTION = "Описание отсутствует в Open Library."
+UNCATEGORIZED = "Без категории"
 
 
 class SearchItem(BaseModel):

@@ -5,7 +5,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Book, Review
 from app.schemas.books import BookCreate, BookDetail, BookOut, BookPatch, BookWithRating
 from app.schemas.reviews import ReviewOut
-from app.services.catalog import commit_catalog_change, get_author, get_category
+from app.services.catalog import (
+    commit_catalog_change,
+    get_author,
+    get_category,
+    patch_catalog_record,
+)
 
 
 async def get_book(session: AsyncSession, book_id: int) -> Book:
@@ -74,15 +79,18 @@ async def create_book(session: AsyncSession, data: BookCreate) -> Book:
 
 
 async def update_book(session: AsyncSession, book_id: int, data: BookPatch) -> Book:
-    book = await get_book(session, book_id)
     if data.author_id is not None:
         await get_author(session, data.author_id)
     if data.category_id is not None:
         await get_category(session, data.category_id)
-    for field, value in data.model_dump(exclude_unset=True).items():
-        setattr(book, field, value)
-    await commit_catalog_change(session, "Book conflicts with the current catalog")
-    return book
+    return await patch_catalog_record(
+        session,
+        Book,
+        book_id,
+        data,
+        data.expected,
+        "Book conflicts with the current catalog",
+    )
 
 
 async def delete_book(session: AsyncSession, book_id: int) -> None:

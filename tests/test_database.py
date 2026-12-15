@@ -1,4 +1,5 @@
 from contextlib import closing
+from io import StringIO
 from pathlib import Path
 from sqlite3 import IntegrityError as SQLiteIntegrityError
 from sqlite3 import connect
@@ -6,8 +7,11 @@ from sqlite3 import connect
 import pytest
 from alembic import command
 from alembic.config import Config
+from sqlalchemy import event
+from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
+from app.db.migrations import migration_connection
 from app.db.session import build_engine
 
 
@@ -83,6 +87,26 @@ def test_open_library_migration_preserves_reader_data(
             with pytest.raises(SQLiteIntegrityError):
                 db.execute("UPDATE books SET open_library_id = 'OL10W' WHERE id = 2")
 
+    command.upgrade(config, "head")
+    with closing(connect(path)) as db, db:
+        assert db.execute(
+            "SELECT id, open_library_id FROM books ORDER BY id"
+        ).fetchall() == [(1, "OL10W"), (2, None)]
+        assert db.execute("SELECT id, book_id FROM favorites").fetchall() == [(1, 2)]
+        assert db.execute(
+            "SELECT id, book_id, updated_order FROM reviews"
+        ).fetchall() == [(1, 2, 1)]
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+        insert = (
+            "INSERT INTO books(title, description, publication_year, author_id, category_id) "
+            "VALUES (?, 'Текст', 2000, 1, 1)"
+        )
+        first = db.execute(insert, ("Первая",)).lastrowid
+        db.execute("DELETE FROM books WHERE id = ?", (first,))
+        second = db.execute(insert, ("Вторая",)).lastrowid
+        assert second > first
+        db.execute("DELETE FROM books WHERE id = ?", (second,))
+
     command.downgrade(config, "0001")
     with closing(connect(path)) as db:
         assert db.execute("SELECT id, title FROM books ORDER BY id").fetchall() == [
@@ -154,5 +178,83 @@ async def test_sqlite_constraints_and_deletions(
                 assert (await sql(f"SELECT COUNT(*) FROM {table}")).scalar_one() == 0
             assert (await sql("SELECT COUNT(*) FROM users")).scalar_one() == 1
             assert (await sql("PRAGMA foreign_key_check")).all() == []
+    finally:
+        await engine.dispose()
+
+
+def test_interrupted_ddl_is_rolled_back_and_upgrade_can_retry(
+    migrated_database: tuple[Path, Config],
+) -> None:
+    path, config = migrated_database
+    command.downgrade(config, "0001")
+
+    def interrupt(_conn, _cursor, statement, _params, _context, _many):
+        if statement.startswith("ALTER TABLE books ADD COLUMN cover_url"):
+            raise RuntimeError("interrupted ALTER")
+
+    event.listen(Engine, "before_cursor_execute", interrupt)
+    try:
+        with pytest.raises(RuntimeError, match="interrupted ALTER"):
+            command.upgrade(config, "head")
+    finally:
+        event.remove(Engine, "before_cursor_execute", interrupt)
+
+    with closing(connect(path)) as db:
+        assert db.execute("SELECT version_num FROM alembic_version").fetchone() == (
+            "0001",
+        )
+        assert "open_library_id" not in {
+            col[1] for col in db.execute("PRAGMA table_info(books)")
+        }
+    command.upgrade(config, "head")
+    command.check(config)
+
+
+def test_upgrade_recovers_partially_applied_older_revision(
+    migrated_database: tuple[Path, Config],
+) -> None:
+    path, config = migrated_database
+    command.downgrade(config, "0001")
+    with closing(connect(path)) as db, db:
+        db.execute("ALTER TABLE books ADD COLUMN open_library_id VARCHAR(32)")
+    command.upgrade(config, "head")
+    command.check(config)
+
+
+def test_offline_sql_upgrades_fresh_sqlite(tmp_path: Path) -> None:
+    output = StringIO()
+    config = Config(str(ROOT / "alembic.ini"), output_buffer=output)
+    command.upgrade(config, "head", sql=True)
+    with closing(connect(tmp_path / "offline.db")) as db:
+        db.execute("PRAGMA foreign_keys=ON")
+        db.executescript(output.getvalue())
+        assert "updated_order" in {
+            row[1] for row in db.execute("PRAGMA table_info(reviews)")
+        }
+        assert db.execute("PRAGMA foreign_keys").fetchone() == (1,)
+        ddl = db.execute("SELECT sql FROM sqlite_master WHERE name='books'").fetchone()[
+            0
+        ]
+        assert "AUTOINCREMENT" in ddl
+
+
+async def test_migration_checks_foreign_keys_before_committing(
+    migrated_database: tuple[Path, Config],
+) -> None:
+    path, _ = migrated_database
+    engine = build_engine(f"sqlite+aiosqlite:///{path}")
+    try:
+        with pytest.raises(RuntimeError, match="foreign keys"):
+            async with migration_connection(engine) as connection:
+                await connection.exec_driver_sql(
+                    "INSERT INTO favorites(user_id, book_id) VALUES (10, 20)"
+                )
+        async with engine.connect() as connection:
+            assert (
+                await connection.exec_driver_sql("PRAGMA foreign_keys")
+            ).scalar_one() == 1
+            assert (
+                await connection.exec_driver_sql("SELECT COUNT(*) FROM favorites")
+            ).scalar_one() == 0
     finally:
         await engine.dispose()

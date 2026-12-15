@@ -1,11 +1,18 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { jsonBody, listAll, readableError, request } from '../api'
+import { ApiError, jsonBody, listAll, readableError, request } from '../api'
 import type { Author, Book, Category } from '../api'
 
 type Tab = 'books' | 'authors' | 'categories'
 type Entry = Book | Author | Category
+type FieldValues = Record<string, string | number>
+
+const fieldLabels: Record<string, string> = {
+  title: 'Название', name: 'Название', full_name: 'Имя автора',
+  author_id: 'Автор', category_id: 'Категория',
+  publication_year: 'Год издания', birth_year: 'Год рождения', description: 'Описание',
+}
 
 const labels = {
   books: {
@@ -44,6 +51,7 @@ const action = ref<'edit' | 'delete'>('edit')
 const current = ref<Entry | null>(null)
 const pending = ref(false)
 const actionError = ref('')
+const conflicts = ref<FieldValues>({})
 const form = reactive({
   name: '',
   year: '',
@@ -108,33 +116,43 @@ async function reload() {
   }
 }
 
+function fieldValues(entry: Entry): FieldValues {
+  if ('title' in entry) {
+    const { title, description, author_id, category_id, publication_year } = entry
+    return { title, description, author_id, category_id, publication_year }
+  }
+  if ('full_name' in entry) return { full_name: entry.full_name, birth_year: entry.birth_year }
+  return { name: entry.name }
+}
+
+function loadForm(values: FieldValues) {
+  form.name = String(values.title ?? values.full_name ?? values.name ?? '')
+  form.year = String(values.birth_year ?? values.publication_year ?? '')
+  form.description = String(values.description ?? '')
+  form.authorId = String(values.author_id ?? '')
+  form.categoryId = String(values.category_id ?? '')
+}
+
 function openEditor(entry: Entry | null = null) {
   action.value = 'edit'
   current.value = entry
   actionError.value = ''
+  conflicts.value = {}
   notice.value = ''
-  form.name = entry ? nameOf(entry) : ''
-  form.year =
-    entry && 'birth_year' in entry
-      ? String(entry.birth_year)
-      : entry && 'publication_year' in entry
-        ? String(entry.publication_year)
-        : ''
-  form.description = entry && 'title' in entry ? entry.description : ''
-  form.authorId = entry && 'title' in entry ? String(entry.author_id) : ''
-  form.categoryId = entry && 'title' in entry ? String(entry.category_id) : ''
+  loadForm(entry ? fieldValues(entry) : {})
   dialog.value?.showModal()
 }
 
 function confirmRemoval(entry: Entry) {
   action.value = 'delete'
+  conflicts.value = {}
   current.value = entry
   notice.value = ''
   actionError.value = ''
   dialog.value?.showModal()
 }
 
-function draft() {
+function draft(): FieldValues {
   if (tab.value === 'authors')
     return { full_name: form.name.trim(), birth_year: Number(form.year) }
   if (tab.value === 'categories') return { name: form.name.trim() }
@@ -145,6 +163,38 @@ function draft() {
     author_id: Number(form.authorId),
     category_id: Number(form.categoryId),
   }
+}
+
+function currentValue(field: string, value: string | number): string {
+  if (field === 'author_id') return authorNames.value.get(Number(value)) ?? String(value)
+  if (field === 'category_id') return categoryNames.value.get(Number(value)) ?? String(value)
+  return String(value)
+}
+
+async function saveEdit(path: string, entry: Entry) {
+  const original = fieldValues(entry)
+  const changes = Object.fromEntries(
+    Object.entries(draft()).filter(([key, value]) => value !== original[key]),
+  )
+  const keys = Object.keys(changes)
+  if (keys.length === 0) return true
+  const expected = Object.fromEntries(keys.map((key) => [key, original[key]]))
+  try {
+    await request<Entry>(path, jsonBody('PATCH', { ...changes, expected }))
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 409) throw error
+    const latest = await request<Entry>(path)
+    const saved = fieldValues(latest)
+    const disputed = keys.filter((key) => saved[key] !== expected[key])
+    // A uniqueness conflict has its own message and does not change the draft.
+    if (!disputed.length) throw error
+    current.value = latest
+    loadForm({ ...saved, ...changes })
+    conflicts.value = Object.fromEntries(disputed.map((key) => [key, saved[key]]))
+    actionError.value = 'Эти поля уже изменили. Сверьте черновик с актуальными значениями.'
+    return false
+  }
+  return true
 }
 
 async function submit() {
@@ -160,7 +210,11 @@ async function submit() {
       await request<void>(path, { method: 'DELETE' })
       notice.value = `Запись «${name}» удалена.`
     } else {
-      await request<Entry>(path, jsonBody(entry ? 'PATCH' : 'POST', draft()))
+      if (entry) {
+        if (!(await saveEdit(path, entry))) return
+      } else {
+        await request<Entry>(path, jsonBody('POST', draft()))
+      }
       notice.value = `Запись «${name}» сохранена.`
     }
     dialog.value?.close()
@@ -355,6 +409,12 @@ onMounted(reload)
           </label>
         </fieldset>
         <p v-if="actionError" class="error" role="alert">{{ actionError }}</p>
+        <dl v-if="Object.keys(conflicts).length" class="edit-conflicts">
+          <div v-for="(value, key) in conflicts" :key="key">
+            <dt>{{ fieldLabels[key] }} в каталоге</dt>
+            <dd>{{ currentValue(key, value) }}</dd>
+          </div>
+        </dl>
         <div class="manage-actions dialog-actions">
           <button
             type="button"
@@ -375,7 +435,9 @@ onMounted(reload)
                 ? 'Подождите…'
                 : action === 'delete'
                   ? 'Удалить'
-                  : 'Сохранить'
+                  : Object.keys(conflicts).length
+                    ? 'Сохранить после сверки'
+                    : 'Сохранить'
             }}
           </button>
         </div>
@@ -485,6 +547,17 @@ onMounted(reload)
   margin: 0;
   border: 0;
   padding: 0;
+}
+.edit-conflicts {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.edit-conflicts dt {
+  font-weight: 600;
+}
+.edit-conflicts dd {
+  margin: 0.25rem 0 0.5rem;
+  white-space: pre-line;
 }
 .dialog-actions {
   justify-content: flex-end;

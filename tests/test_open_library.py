@@ -351,3 +351,53 @@ async def test_parallel_search_requests_are_spaced(
         )
         assert len(starts) == 3
         assert all(right - left >= 0.025 for left, right in zip(starts, starts[1:]))
+
+
+@pytest.mark.parametrize(
+    ("response", "error"),
+    [(httpx.Response(503), 502), (httpx.ReadTimeout("index unavailable"), 504)],
+)
+async def test_import_uses_work_year_when_search_index_fails(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    upstream: ExternalAPI,
+    response: httpx.Response | Exception,
+    error: int,
+) -> None:
+    upstream.work(first_publish_date=None)
+    upstream.responses["/search.json"] = response
+    assert (await client.post(IMPORT, headers=headers)).status_code == error
+    upstream.work(first_publish_date="March 1900")
+    upstream.responses["/search.json"] = response
+    created = await client.post(IMPORT, headers=headers)
+    assert created.status_code == 201
+    assert created.json()["publication_year"] == 1900
+
+
+async def test_slow_search_does_not_hold_start_gate() -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def transport(request: httpx.Request) -> httpx.Response:
+        if request.url.params["title"] == "Slow":
+            started.set()
+            await release.wait()
+        return httpx.Response(200, json={"docs": [], "numFound": 0})
+
+    async with httpx.AsyncClient(
+        base_url="https://openlibrary.org", transport=httpx.MockTransport(transport)
+    ) as http:
+        service = OpenLibrary(http, interval=0.01)
+        slow = asyncio.create_task(
+            service.search(title="Slow", author=None, page=1, limit=1)
+        )
+        try:
+            await asyncio.wait_for(started.wait(), timeout=1)
+            fast = await asyncio.wait_for(
+                service.search(title="Fast", author=None, page=1, limit=1), timeout=1
+            )
+            assert fast.items == []
+            assert not slow.done()
+        finally:
+            release.set()
+            await slow

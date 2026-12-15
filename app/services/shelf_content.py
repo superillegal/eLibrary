@@ -1,10 +1,13 @@
 """Content similarity for any work currently in the library."""
+
 import math
 import re
 import unicodedata
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
+
+from app.schemas.open_library import MISSING_DESCRIPTION
 
 
 @dataclass(frozen=True)
@@ -13,8 +16,9 @@ class ShelfBook:
     title: str
     description: str
     author_id: int
-    category_id: int
+    category_id: int | None
     author_name: str
+    author_birth_year: int | None = None
 
 
 @dataclass(frozen=True)
@@ -28,7 +32,8 @@ _RU_ENDING = re.compile(
     r"(?:иями|ями|ами|ого|его|ому|ему|ыми|ими|ах|ях|ов|ев|ам|ям|ом|ем|ой|ей|"
     r"ую|юю|ая|яя|ое|ее|ые|ие|ий|ый|их|ых|ию|ия|ии|а|я|ы|и|е|у|ю|о)$"
 )
-_STOPWORDS = frozenset("""
+_STOPWORDS = frozenset(
+    """
     a an and are as at be been book books by about describes description edition
     for from has have her his how in into is it its new novel of on or our story
     that the their them these they this those to was were what when which who
@@ -40,7 +45,8 @@ _STOPWORDS = frozenset("""
     автор автора авторы герои героя книга книги книге книгу книг описание
     описания описании повествует посвящена произведение рассказывает рассказ
     роман читатель читателю читателей
-""".split())
+""".split()
+)
 
 
 def _terms(text: str) -> Iterator[str]:
@@ -63,7 +69,11 @@ def _vectors(catalog: list[ShelfBook]) -> dict[int, dict[str, float]]:
     documents = {}
     frequencies: Counter[str] = Counter()
     for book in catalog:
-        terms = Counter(_terms(book.description))
+        # Legacy imports stored this display message in place of catalogue text.
+        description = book.description.strip()
+        if description == MISSING_DESCRIPTION:
+            description = ""
+        terms = Counter(_terms(description))
         titles = Counter(_terms(book.title))
         for token, count in titles.items():
             terms[token] += 2 * count
@@ -117,7 +127,11 @@ def content_scores(
                 ("Тот же автор, что у", 0.27 * (candidate.author_id == book.author_id)),
                 (
                     "Та же категория, что у",
-                    0.13 * (candidate.category_id == book.category_id),
+                    0.13
+                    * (
+                        candidate.category_id is not None
+                        and candidate.category_id == book.category_id
+                    ),
                 ),
             )
             match = weight * sum(value for _, value in signals)

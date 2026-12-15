@@ -9,6 +9,8 @@ import httpx
 from fastapi import HTTPException
 
 from app.schemas.open_library import (
+    MISSING_DESCRIPTION,
+    UNCATEGORIZED,
     WORK_ID_PATTERN,
     SearchItem,
     SearchPage,
@@ -79,29 +81,27 @@ class OpenLibrary:
         self, path: str, params: dict[str, str | int] | None = None
     ) -> dict[str, Any]:
         clock = asyncio.get_running_loop().time
-        # The same gate protects searches and each individual import lookup.
+        # Only reserve a request start. A slow response must not block other readers.
         async with self._lock:
+            wait = self._next_start - clock()
+            if wait > 0 and self._blocked_until <= clock():
+                await asyncio.sleep(wait)
             cooldown = self._blocked_until - clock()
             if cooldown > 0:
                 raise _limited(math.ceil(cooldown))
-            wait = self._next_start - clock()
-            if wait > 0:
-                await asyncio.sleep(wait)
             self._next_start = clock() + self.interval
-            try:
-                response = await self.client.get(
-                    path, params=params, follow_redirects=False
-                )
-            except httpx.TimeoutException as exc:
-                raise HTTPException(504, "Open Library не ответила вовремя.") from exc
-            except httpx.RequestError as exc:
-                raise HTTPException(
-                    502, "Не удалось связаться с Open Library."
-                ) from exc
-            if response.status_code == 429:
-                seconds = _retry_seconds(response.headers.get("Retry-After"))
-                self._blocked_until = clock() + seconds
-                raise _limited(seconds)
+        try:
+            response = await self.client.get(
+                path, params=params, follow_redirects=False
+            )
+        except httpx.TimeoutException as exc:
+            raise HTTPException(504, "Open Library не ответила вовремя.") from exc
+        except httpx.RequestError as exc:
+            raise HTTPException(502, "Не удалось связаться с Open Library.") from exc
+        if response.status_code == 429:
+            until = clock() + _retry_seconds(response.headers.get("Retry-After"))
+            self._blocked_until = max(self._blocked_until, until)
+            raise _limited(max(1, math.ceil(self._blocked_until - clock())))
         if response.status_code == 404:
             raise HTTPException(404, "Запись не найдена в Open Library.")
         if not response.is_success:
@@ -181,13 +181,19 @@ class OpenLibrary:
         # The index derives the first publication year from editions. Using the
         # same field as the public search keeps the selected and imported dates consistent.
         key = f"/works/{work_id}"
-        result = await self._get(
-            "/search.json",
-            {"q": f"key:{key}", "fields": "key,first_publish_year", "limit": 1},
-        )
-        if not isinstance(result.get("docs"), list):
-            raise HTTPException(502, "Неожиданный формат выдачи Open Library.")
-        for doc in result["docs"]:
+        try:
+            index = await self._get(
+                "/search.json",
+                {"q": f"key:{key}", "fields": "key,first_publish_year", "limit": 1},
+            )
+            docs = index.get("docs")
+            if not isinstance(docs, list):
+                raise HTTPException(502, "Неожиданный формат выдачи Open Library.")
+        except HTTPException as error:
+            if year is None or error.status_code not in (502, 504):
+                raise
+            docs = []
+        for doc in docs:
             if isinstance(doc, dict) and _work_id(doc.get("key")) == work_id:
                 year = _year(doc.get("first_publish_year")) or year
                 break
@@ -208,9 +214,8 @@ class OpenLibrary:
             title=title,
             author_name=name,
             birth_year=_year(details.get("birth_date")),
-            category=subject[:100] or "Без категории",
+            category=subject[:100] or UNCATEGORIZED,
             publication_year=year,
-            description=_text(description)[:10000]
-            or "Описание отсутствует в Open Library.",
+            description=_text(description)[:10000] or MISSING_DESCRIPTION,
             cover_url=cover_url,
         )

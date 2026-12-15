@@ -46,6 +46,7 @@ export interface Favorite {
   book: Book
 }
 export interface Recommendation extends Book {
+  author_name: string
   score: number
   relevance: number
   reasons: string[]
@@ -70,6 +71,8 @@ function storedTokens(): Tokens | null {
 let tokens = storedTokens()
 let refreshing: Promise<void> | null = null
 export const user = ref<User | null>(null)
+export const sessionUnavailable = ref(false)
+let restoring: Promise<void> | null = null
 
 function saveTokens(value: Tokens | null) {
   tokens = value
@@ -80,6 +83,7 @@ function saveTokens(value: Tokens | null) {
 export function logout() {
   saveTokens(null)
   user.value = null
+  sessionUnavailable.value = false
 }
 
 export class ApiError extends Error {
@@ -88,6 +92,7 @@ export class ApiError extends Error {
     message: string,
     public retryAfter: number | null = null,
     public localBookId: number | null = null,
+    public invalidToken = false,
   ) {
     super(message)
   }
@@ -140,6 +145,7 @@ async function send<T>(
         'Ошибка сервера. Попробуйте ещё раз.',
       wait && /^\d+$/.test(wait) ? Number(wait) : null,
       card ? Number(card[1]) : null,
+      response.headers.get('WWW-Authenticate')?.includes('error="invalid_token"') ?? false,
     )
   }
   return response.status === 204
@@ -174,8 +180,12 @@ export async function request<T = void>(
   try {
     return await send<T>(path, options, previous?.access_token)
   } catch (reason) {
-    if (!(reason instanceof ApiError) || reason.status !== 401 || !previous)
-      throw reason
+    if (
+      !(reason instanceof ApiError) ||
+      reason.status !== 401 ||
+      !reason.invalidToken ||
+      !previous
+    ) throw reason
     if (tokens === previous) {
       refreshing ??= refresh(previous).finally(() => {
         refreshing = null
@@ -195,10 +205,24 @@ export async function login(username: string, password: string) {
   const profile = await send<User>('/auth/me', {}, next.access_token)
   saveTokens(next)
   user.value = profile
+  sessionUnavailable.value = false
 }
 
 export async function restoreSession() {
-  if (tokens) user.value = await request<User>('/auth/me')
+  if (!tokens || user.value) return
+  restoring ??= request<User>('/auth/me')
+    .then((profile) => {
+      if (tokens && !user.value) user.value = profile
+      sessionUnavailable.value = false
+    })
+    .catch(() => {
+      // A rejected refresh clears the credentials. A network failure leaves them retryable.
+      sessionUnavailable.value = Boolean(tokens && !user.value)
+    })
+    .finally(() => {
+      restoring = null
+    })
+  await restoring
 }
 
 export async function listAll<T>(path: string): Promise<T[]> {

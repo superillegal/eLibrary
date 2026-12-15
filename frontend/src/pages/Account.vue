@@ -18,6 +18,9 @@ const tab = computed(
 const filter = ref<ReadingStatus | ''>('')
 const favorites = ref<Favorite[]>([])
 const recommendations = ref<Recommendation[]>([])
+const recommendationPageSize = 20
+const recommendationOffset = ref(0)
+const hasNextPage = ref(false)
 const authors = ref<Record<number, string>>({})
 const visible = computed(() =>
   favorites.value.filter(
@@ -37,25 +40,33 @@ async function loadTab() {
   const turn = ++loadId
   favorites.value = []
   recommendations.value = []
+  hasNextPage.value = false
   busyId.value = null
   error.value = ''
   loading.value = false
   if (!user.value || tab.value === 'profile') return
   loading.value = true
-  const shelf = tab.value === 'shelf'
   try {
+    if (tab.value === 'recommendations') {
+      // One extra row tells the UI whether to offer the next page.
+      const page = await request<Recommendation[]>(
+        `/recommendations?offset=${recommendationOffset.value}&limit=${recommendationPageSize + 1}`,
+      )
+      if (turn === loadId) {
+        recommendations.value = page.slice(0, recommendationPageSize)
+        hasNextPage.value = page.length > recommendationPageSize
+      }
+      return
+    }
     const [writers, items] = await Promise.all([
       listAll<Author>('/authors'),
-      shelf
-        ? listAll<Favorite>('/favorites')
-        : listAll<Recommendation>('/recommendations'),
+      listAll<Favorite>('/favorites'),
     ])
     if (loadId !== turn) return
     authors.value = Object.fromEntries(
       writers.map((author) => [author.id, author.full_name]),
     )
-    if (shelf) favorites.value = items as Favorite[]
-    else recommendations.value = items as Recommendation[]
+    favorites.value = items
   } catch (reason) {
     if (loadId === turn) error.value = readableError(reason)
   } finally {
@@ -63,7 +74,15 @@ async function loadTab() {
   }
 }
 
-watch([tab, () => user.value?.id], loadTab, { immediate: true })
+function changeRecommendationPage(step: number) {
+  recommendationOffset.value += step * recommendationPageSize
+  void loadTab()
+}
+
+watch([tab, () => user.value?.id], () => {
+  recommendationOffset.value = 0
+  void loadTab()
+}, { immediate: true })
 watch(tab, () => {
   oldPassword.value = ''
   newPassword.value = ''
@@ -239,6 +258,9 @@ async function exit() {
         <div v-else-if="error" class="error" role="alert">
           {{ error }} <button class="btn ghost" @click="loadTab">Обновить</button>
         </div>
+        <p v-else-if="!recommendations.length && recommendationOffset" class="muted">
+          На этой странице больше нет книг.
+        </p>
         <div v-else-if="!recommendations.length" class="panel empty-shelf">
           <p>
             Пока нет подходящих книг. Отметьте книгу как прочитанную или оцените
@@ -255,7 +277,7 @@ async function exit() {
                 book.title
               }}</RouterLink>
               <p class="muted">
-                {{ authors[book.author_id] }} · {{ book.publication_year }}
+                {{ book.author_name }} · {{ book.publication_year }}
               </p>
               <p v-for="reason in book.reasons" :key="reason" class="recommendation-reason">{{ reason }}</p>
             </div>
@@ -264,6 +286,15 @@ async function exit() {
             >
           </li>
         </ul>
+        <nav
+          v-if="recommendationOffset || hasNextPage"
+          aria-label="Страницы рекомендаций"
+        >
+          <button v-if="recommendationOffset" class="btn ghost" :disabled="loading"
+            @click="changeRecommendationPage(-1)">Назад</button>
+          <button v-if="hasNextPage" class="btn ghost" :disabled="loading"
+            @click="changeRecommendationPage(1)">Дальше</button>
+        </nav>
       </section>
       <section v-else-if="tab === 'profile'" class="profile-section">
         <div class="panel profile-details">

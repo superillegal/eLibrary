@@ -57,6 +57,8 @@ async def test_account_lifecycle(client: AsyncClient) -> None:
         json={"old_password": PASSWORD.strip(), "new_password": new_password},
     )
     assert wrong_old.status_code == 401
+    assert wrong_old.headers["WWW-Authenticate"] == "Bearer"
+    assert wrong_old.json()["detail"] == "Неверный текущий пароль."
     unchanged = await client.patch(
         "/api/auth/password",
         headers=headers,
@@ -103,7 +105,10 @@ async def test_authentication_errors(client: AsyncClient) -> None:
         headers = {} if value is None else {"Authorization": value}
         response = await client.get("/api/auth/me", headers=headers)
         assert response.status_code == 401
-        assert response.headers["WWW-Authenticate"] == "Bearer"
+        expected = (
+            'Bearer error="invalid_token"' if value == f"Bearer {foreign}" else "Bearer"
+        )
+        assert response.headers["WWW-Authenticate"] == expected
 
 
 @pytest.mark.parametrize(

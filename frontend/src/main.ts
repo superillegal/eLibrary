@@ -1,7 +1,7 @@
 import { createApp } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import App from './App.vue'
-import { restoreSession, user } from './api'
+import { restoreSession, sessionUnavailable, user } from './api'
 import './theme.css'
 
 const router = createRouter({
@@ -52,10 +52,9 @@ const router = createRouter({
     return saved ?? (to.path !== from.path ? { top: 0 } : undefined)
   },
 })
-const initialSession = restoreSession().catch(() => undefined)
 router.beforeEach(async (to) => {
-  await initialSession
-  if (to.meta.private && !user.value)
+  await restoreSession()
+  if (to.meta.private && !user.value && !sessionUnavailable.value)
     return { path: '/login', query: { next: to.fullPath } }
 })
 router.afterEach((to) => {

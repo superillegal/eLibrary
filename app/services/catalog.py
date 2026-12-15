@@ -1,13 +1,14 @@
 from collections import defaultdict
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.models import Author, Book, Category
 from app.schemas.catalog import (
+    CatalogPatch,
     AuthorCreate,
     AuthorOut,
     AuthorPatch,
@@ -23,6 +24,33 @@ async def commit_catalog_change(session: AsyncSession, conflict: str) -> None:
     except (IntegrityError, StaleDataError) as error:
         await session.rollback()
         raise HTTPException(409, conflict) from error
+
+
+async def patch_catalog_record[T: (Book, Author, Category)](
+    session: AsyncSession,
+    model: type[T],
+    record_id: int,
+    changes: CatalogPatch,
+    expected: CatalogPatch | None,
+    duplicate_message: str,
+) -> T:
+    # Testing the original values in the UPDATE also protects two concurrent writes.
+    statement = update(model).where(model.id == record_id)
+    if expected is not None:
+        for name, old_value in expected.model_dump(exclude_unset=True).items():
+            statement = statement.where(getattr(model, name) == old_value)
+    values = changes.model_dump(exclude_unset=True, exclude={"expected"})
+    try:
+        record = await session.scalar(statement.values(**values).returning(model))
+        if record is None:
+            if await session.get(model, record_id) is None:
+                raise HTTPException(404, f"{model.__name__} not found")
+            raise HTTPException(409, "Запись изменилась во время редактирования.")
+        await session.commit()
+    except IntegrityError as error:
+        await session.rollback()
+        raise HTTPException(409, duplicate_message) from error
+    return record
 
 
 async def get_author(session: AsyncSession, author_id: int) -> Author:
@@ -82,10 +110,9 @@ async def create_author(session: AsyncSession, data: AuthorCreate) -> AuthorOut:
 async def update_author(
     session: AsyncSession, author_id: int, data: AuthorPatch
 ) -> AuthorOut:
-    author = await get_author(session, author_id)
-    for field, value in data.model_dump(exclude_unset=True).items():
-        setattr(author, field, value)
-    await commit_catalog_change(session, "Author already exists")
+    author = await patch_catalog_record(
+        session, Author, author_id, data, data.expected, "Author already exists"
+    )
     return (await authors_with_categories(session, [author]))[0]
 
 
@@ -111,11 +138,9 @@ async def create_category(session: AsyncSession, data: CategoryCreate) -> Catego
 async def update_category(
     session: AsyncSession, category_id: int, data: CategoryPatch
 ) -> Category:
-    category = await get_category(session, category_id)
-    if data.name is not None:
-        category.name = data.name
-    await commit_catalog_change(session, "Category already exists")
-    return category
+    return await patch_catalog_record(
+        session, Category, category_id, data, data.expected, "Category already exists"
+    )
 
 
 async def delete_category(session: AsyncSession, category_id: int) -> None:

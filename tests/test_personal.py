@@ -106,6 +106,26 @@ async def test_favorite_ownership_and_status(
     assert [row["id"] for row in remaining] == [other_entry.json()["id"]]
 
 
+async def test_lookup_favorite_by_book(
+    client: AsyncClient, headers: Headers, other_headers: Headers, book_id: int
+) -> None:
+    book = (await client.get(f"/api/books/{book_id}")).json()
+    other_book = await make_book(
+        client, headers, "Вторая книга", book["author_id"], book["category_id"]
+    )
+    for key in (book_id, other_book):
+        assert (
+            await client.post("/api/favorites", headers=headers, json={"book_id": key})
+        ).status_code == 201
+    url = f"/api/favorites?book_id={other_book}&limit=1"
+    result = (await client.get(url, headers=headers)).json()
+    assert [entry["book_id"] for entry in result] == [other_book]
+    assert (await client.get(url, headers=other_headers)).json() == []
+    assert (
+        await client.get(f"{url}&reading_status=completed", headers=headers)
+    ).json() == []
+
+
 async def test_reviews_ratings_and_cascade(
     client: AsyncClient, headers: Headers, other_headers: Headers, book_id: int
 ) -> None:
@@ -217,6 +237,7 @@ async def test_personal_validation_and_missing_book(
         assert response.status_code == 422, path
     for path in [
         "/api/favorites?limit=101",
+        "/api/favorites?book_id=0",
         "/api/favorites?reading_status=wrong",
         f"/api/books/{2**63}/reviews",
         f"/api/favorites?offset={2**63}",

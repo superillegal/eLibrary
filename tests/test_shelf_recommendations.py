@@ -1,3 +1,4 @@
+import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
 
@@ -237,3 +238,99 @@ async def test_completed_work_uses_audience_signal_and_deduplicates_editions(
     assert results[0]["score"] == 0
     assert results[0]["reasons"]
     assert results[0]["id"] != read_translation
+
+
+async def test_placeholder_is_not_a_shared_interest(
+    application: FastAPI, client: AsyncClient, headers: Headers
+) -> None:
+    placeholder = "Описание отсутствует в Open Library."
+    finished, similar, unrelated = await seed_catalog(
+        application,
+        [
+            ("Астрономия", "Наблюдатель", "Наука", placeholder),
+            ("Кометы", "Физик", "Наука", placeholder),
+            ("Кулинария", "Повар", "Кухня", placeholder),
+        ],
+    )
+    await complete(client, headers, finished)
+    rows = (await client.get(ENDPOINT, headers=headers)).json()
+    assert [row["id"] for row in rows] == [similar]
+    assert rows[0]["author_name"] == "Физик"
+    assert rows[0]["reasons"] == ["Та же категория, что у «Астрономия»"]
+
+
+async def test_shared_missing_category_is_not_a_reader_preference(
+    application: FastAPI, client: AsyncClient, headers: Headers
+) -> None:
+    finished, similar, unrelated = await seed_catalog(
+        application,
+        [
+            ("Астрономия", "Наблюдатель", "Без категории", ASTRONOMY),
+            ("Кометы", "Физик", "Без категории", ASTRONOMY),
+            ("Кулинария", "Повар", "Без категории", "Рецепты хлеба."),
+        ],
+    )
+    await complete(client, headers, finished)
+    rows = (await client.get(ENDPOINT, headers=headers)).json()
+    assert [row["id"] for row in rows] == [similar]
+    assert rows[0]["score"] == 0
+    assert rows[0]["reasons"] == ["Похожие слова в названии или описании «Астрономия»"]
+
+
+async def test_most_recent_change_of_rating_wins_across_editions(
+    application: FastAPI, client: AsyncClient, headers: Headers
+) -> None:
+    original, translation, another = await seed_catalog(
+        application,
+        [
+            ("Машина времени", "Герберт Уэллс", "Фантастика", "Хронология."),
+            ("The Time Machine", "H. G. Wells", "Фантастика", "Изобретатель."),
+            ("Кометы", "Герберт Уэллс", "Фантастика", "Астрономия."),
+        ],
+    )
+    await rate(client, headers, original, 1)
+    await rate(client, headers, translation, 2)
+    await rate(client, headers, original, 5)
+    rows = (await client.get(ENDPOINT, headers=headers)).json()
+    assert [row["id"] for row in rows] == [another]
+
+    # Re-saving a different edition without changing its stars is idempotent.
+    await rate(client, headers, translation, 2)
+    updated = await client.put(
+        f"/api/books/{translation}/review",
+        headers=headers,
+        json={"rating": 2, "text": "Исправлен текст отзыва"},
+    )
+    updated.raise_for_status()
+    assert (await client.get(ENDPOINT, headers=headers)).json() == rows
+    await rate(client, headers, translation, 1)
+    assert (await client.get(ENDPOINT, headers=headers)).json() == []
+
+
+@pytest.mark.parametrize(
+    ("title", "name"),
+    [("Записки", "Иван Петров"), ("Машина времени", "Герберт Уэллс")],
+)
+async def test_namesakes_with_same_title_are_separate_works(
+    application: FastAPI, client: AsyncClient, headers: Headers, title: str, name: str
+) -> None:
+    (finished,) = await seed_catalog(application, [(title, name, "Проза", "Письма.")])
+    async with application.state.session_factory() as session:
+        category_id = (await session.get(Book, finished)).category_id
+        author = Author(full_name=name, birth_year=1921)
+        session.add(author)
+        await session.flush()
+        namesake = Book(
+            title=title,
+            description="Размышления.",
+            author_id=author.id,
+            category_id=category_id,
+            publication_year=1967,
+        )
+        session.add(namesake)
+        await session.commit()
+        other_id = namesake.id
+    await complete(client, headers, finished)
+    rows = (await client.get(ENDPOINT, headers=headers)).json()
+    assert [row["id"] for row in rows] == [other_id]
+    assert all("Тот же автор" not in reason for reason in rows[0]["reasons"])

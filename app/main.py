@@ -14,7 +14,7 @@ from app.api import favorites
 from app.api import books
 from app.api import catalog
 from app.core.config import Settings
-from app.db.migrations import upgrade_schema
+from app.db.migrations import migration_connection, upgrade_schema
 from app.db.session import build_engine
 from app.services.open_library import OpenLibrary
 
@@ -25,7 +25,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         configuration = settings or Settings.from_env()
         engine = build_engine(configuration.database_url)
         try:
-            async with engine.begin() as connection:
+            async with migration_connection(engine) as connection:
                 await connection.run_sync(upgrade_schema)
             application.state.settings = configuration
             application.state.session_factory = async_sessionmaker(

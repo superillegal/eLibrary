@@ -2,7 +2,7 @@ from fastapi import APIRouter, Response, status
 
 from app.api.deps import CurrentUser, SessionDep
 from app.models import ReadingStatus
-from app.schemas.common import PageLimit, PageOffset, PathId
+from app.schemas.common import FilterId, PageLimit, PageOffset, PathId
 from app.schemas.personal import FavoriteCreate, FavoriteOut, FavoriteUpdate
 from app.services import favorites
 
@@ -21,11 +21,12 @@ async def list_favorites(
     session: SessionDep,
     user: CurrentUser,
     reading_status: ReadingStatus | None = None,
+    book_id: FilterId = None,
     offset: PageOffset = 0,
     limit: PageLimit = 20,
 ) -> list[FavoriteOut]:
     return await favorites.list_favorites(
-        session, user.id, reading_status, offset, limit
+        session, user.id, reading_status, offset, limit, book_id=book_id
     )
 
 

@@ -1,8 +1,22 @@
 <script setup lang="ts">
-import { useRoute } from 'vue-router'
-import { user } from './api'
+import { ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { restoreSession, sessionUnavailable, user } from './api'
 import Icon from './components/Icon.vue'
 const route = useRoute()
+const router = useRouter()
+const retrying = ref(false)
+
+async function retrySession() {
+  retrying.value = true
+  try {
+    await restoreSession()
+    if (route.meta.private && !user.value && !sessionUnavailable.value)
+      await router.replace({ path: '/login', query: { next: route.fullPath } })
+  } finally {
+    retrying.value = false
+  }
+}
 </script>
 <template>
   <a class="skip" href="#content">К содержанию</a>
@@ -60,7 +74,13 @@ const route = useRoute()
       >
     </div>
   </header>
-  <div id="content" tabindex="-1"><RouterView /></div>
+  <div id="content" tabindex="-1">
+    <div v-if="sessionUnavailable" class="page error" role="alert">
+      Не удалось восстановить сеанс. Проверьте соединение и попробуйте ещё раз.
+      <button class="btn ghost" :disabled="retrying" @click="retrySession">Повторить</button>
+    </div>
+    <RouterView v-if="!sessionUnavailable || !route.meta.private" />
+  </div>
   <footer class="footer">
     <div>
       <RouterLink to="/" class="footer-brand"

@@ -19,11 +19,17 @@ from app.models import User
 from app.schemas.auth import Login, PasswordChange, Register
 
 
-def unauthorized() -> HTTPException:
+def unauthorized(
+    detail: str = "Неверные учётные данные или токен", *, invalid_token: bool = False
+) -> HTTPException:
     return HTTPException(
         status_code=401,
-        detail="Неверные учётные данные или токен",
-        headers={"WWW-Authenticate": "Bearer"},
+        detail=detail,
+        headers={
+            "WWW-Authenticate": 'Bearer error="invalid_token"'
+            if invalid_token
+            else "Bearer"
+        },
     )
 
 
@@ -59,12 +65,12 @@ async def resolve_token(
     try:
         user_id, version = token_identity(token, kind, settings)
     except (InvalidTokenError, ValueError, TypeError) as exc:
-        raise unauthorized() from exc
+        raise unauthorized(invalid_token=True) from exc
     user = await session.get(User, user_id)
     if user is None or not hmac.compare_digest(
         version, password_version(user, settings)
     ):
-        raise unauthorized()
+        raise unauthorized(invalid_token=True)
     return user
 
 
@@ -73,7 +79,7 @@ async def change_password(
 ) -> None:
     old_hash = user.password_hash
     if not await asyncio.to_thread(verify_password, data.old_password, old_hash):
-        raise unauthorized()
+        raise unauthorized("Неверный текущий пароль.")
     if data.old_password == data.new_password:
         raise HTTPException(422, "Новый пароль совпадает с текущим")
     new_hash = await asyncio.to_thread(hash_password, data.new_password)

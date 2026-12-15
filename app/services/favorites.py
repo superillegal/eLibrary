@@ -27,8 +27,12 @@ async def list_favorites(
     reading_status: ReadingStatus | None,
     offset: int,
     limit: int,
+    *,
+    book_id: int | None = None,
 ) -> list[FavoriteOut]:
     query = select(Favorite, Book).join(Book).where(Favorite.user_id == user_id)
+    if book_id is not None:
+        query = query.where(Favorite.book_id == book_id)
     if reading_status is not None:
         query = query.where(Favorite.reading_status == reading_status)
     result = await session.execute(

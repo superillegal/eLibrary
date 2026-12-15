@@ -18,12 +18,16 @@ class BookCreate(InputModel):
     category_id: ResourceId
 
 
-class BookPatch(CatalogPatch):
+class BookFields(CatalogPatch):
     title: Title | None = None
     description: Description | None = None
     publication_year: Year | None = None
     author_id: ResourceId | None = None
     category_id: ResourceId | None = None
+
+
+class BookPatch(BookFields):
+    expected: BookFields | None = None
 
 
 class BookOut(OutputModel):
