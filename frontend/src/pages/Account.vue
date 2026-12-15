@@ -151,10 +151,10 @@ async function exit() {
           >{{ item.label }}</RouterLink
         >
       </nav>
-      <div v-if="error" class="error" role="alert">
+      <div v-if="error && tab !== 'recommendations'" class="error" role="alert">
         {{ error }} <button class="btn ghost" @click="loadTab">Обновить</button>
       </div>
-      <p v-if="loading" class="muted" role="status">Загружаем книги…</p>
+      <p v-if="loading && tab !== 'recommendations'" class="muted" role="status">Загружаем книги…</p>
       <section
         v-else-if="tab === 'shelf' && (favorites.length || !error)"
         class="shelf-section"
@@ -233,18 +233,19 @@ async function exit() {
           </li>
         </ul>
       </section>
-      <section
-        v-else-if="tab === 'recommendations' && !error"
-        class="shelf-section"
-      >
+      <section v-else-if="tab === 'recommendations'" class="shelf-section">
         <h2>Рекомендации</h2>
-        <div v-if="!recommendations.length" class="panel empty-shelf">
+        <p v-if="loading" class="muted" role="status">Загружаем книги…</p>
+        <div v-else-if="error" class="error" role="alert">
+          {{ error }} <button class="btn ghost" @click="loadTab">Обновить</button>
+        </div>
+        <div v-else-if="!recommendations.length" class="panel empty-shelf">
           <p>
-            Пока нет подходящих книг. Рекомендации подбираются по авторам и
-            категориям книг со статусом «Прочитано».
+            Пока нет подходящих книг. Отметьте книгу как прочитанную или оцените
+            понравившуюся книгу на 4 или 5 звёзд.
           </p>
-          <RouterLink class="btn ghost" to="/account"
-            >Открыть избранное</RouterLink
+          <RouterLink class="btn ghost" to="/"
+            >Перейти в каталог</RouterLink
           >
         </div>
         <ul v-else class="shelf-list">
@@ -256,6 +257,7 @@ async function exit() {
               <p class="muted">
                 {{ authors[book.author_id] }} · {{ book.publication_year }}
               </p>
+              <p v-for="reason in book.reasons" :key="reason" class="recommendation-reason">{{ reason }}</p>
             </div>
             <RouterLink class="btn ghost" :to="`/books/${book.id}`"
               >Открыть книгу</RouterLink
@@ -357,6 +359,9 @@ async function exit() {
 }
 .section-head h2 {
   margin: 0;
+}
+.recommendation-reason {
+  color: var(--green);
 }
 .status-filter {
   max-width: 13rem;

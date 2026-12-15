@@ -1,0 +1,260 @@
+[
+  {
+    "model_id": 2,
+    "titles": [
+      "Путешествие к центру Земли",
+      "Journey to the Center of the Earth",
+      "Journey to the Center of the Earth (Extraordinary Voyages, #3)",
+      "Voyage au centre de la Terre",
+      "Journey to the Centre of the Earth"
+    ],
+    "authors": [
+      "Жюль Верн",
+      "Jules Verne"
+    ]
+  },
+  {
+    "model_id": 3,
+    "titles": [
+      "Гордость и предубеждение",
+      "Pride and Prejudice"
+    ],
+    "authors": [
+      "Джейн Остин",
+      "Jane Austen"
+    ]
+  },
+  {
+    "model_id": 4,
+    "titles": [
+      "Герой нашего времени",
+      "A Hero of Our Time"
+    ],
+    "authors": [
+      "Михаил Лермонтов",
+      "Mikhail Lermontov",
+      "Михаил Юрьевич Лермонтов"
+    ]
+  },
+  {
+    "model_id": 5,
+    "titles": [
+      "Вокруг света за восемьдесят дней",
+      "Around the World in Eighty Days",
+      "Le tour du monde en quatre-vingts jours"
+    ],
+    "authors": [
+      "Жюль Верн",
+      "Jules Verne"
+    ]
+  },
+  {
+    "model_id": 6,
+    "titles": [
+      "Алиса в Стране чудес",
+      "Alice's Adventures in Wonderland",
+      "Alice in Wonderland"
+    ],
+    "authors": [
+      "Льюис Кэрролл",
+      "Lewis Carroll"
+    ]
+  },
+  {
+    "model_id": 7,
+    "titles": [
+      "Мёртвые души",
+      "Dead Souls",
+      "Мёртвые ду́ши"
+    ],
+    "authors": [
+      "Николай Гоголь",
+      "Nikolai Gogol",
+      "Николай Васильевич Гоголь"
+    ]
+  },
+  {
+    "model_id": 8,
+    "titles": [
+      "Остров сокровищ",
+      "Treasure Island"
+    ],
+    "authors": [
+      "Роберт Льюис Стивенсон",
+      "Robert Louis Stevenson"
+    ]
+  },
+  {
+    "model_id": 9,
+    "titles": [
+      "1984",
+      "Nineteen Eighty-Four"
+    ],
+    "authors": [
+      "Джордж Оруэлл",
+      "George Orwell"
+    ]
+  },
+  {
+    "model_id": 10,
+    "titles": [
+      "Отцы и дети",
+      "Fathers and Sons",
+      "Отцы и дѣти"
+    ],
+    "authors": [
+      "Иван Тургенев",
+      "Ivan Turgenev",
+      "Иван Сергеевич Тургенев"
+    ]
+  },
+  {
+    "model_id": 11,
+    "titles": [
+      "Похищенный",
+      "Kidnapped",
+      "Kidnapped (David Balfour, #1)"
+    ],
+    "authors": [
+      "Роберт Льюис Стивенсон",
+      "Robert Louis Stevenson"
+    ]
+  },
+  {
+    "model_id": 12,
+    "titles": [
+      "Белый Клык",
+      "White Fang"
+    ],
+    "authors": [
+      "Джек Лондон",
+      "Jack London"
+    ]
+  },
+  {
+    "model_id": 13,
+    "titles": [
+      "Война и мир",
+      "War and Peace",
+      "Война и миръ"
+    ],
+    "authors": [
+      "Лев Толстой",
+      "Leo Tolstoy",
+      "Лев Николаевич Толстой",
+      "Лев Н. Толстой",
+      "Lev Tolstoy"
+    ]
+  },
+  {
+    "model_id": 14,
+    "titles": [
+      "Этюд в багровых тонах",
+      "A Study in Scarlet"
+    ],
+    "authors": [
+      "Артур Конан Дойл",
+      "Arthur Conan Doyle",
+      "Sir Arthur Conan Doyle"
+    ]
+  },
+  {
+    "model_id": 15,
+    "titles": [
+      "Эмма",
+      "Emma"
+    ],
+    "authors": [
+      "Джейн Остин",
+      "Jane Austen"
+    ]
+  },
+  {
+    "model_id": 17,
+    "titles": [
+      "Знак четырёх",
+      "The Sign of Four",
+      "The Sign of the Four"
+    ],
+    "authors": [
+      "Артур Конан Дойл",
+      "Arthur Conan Doyle",
+      "Sir Arthur Conan Doyle"
+    ]
+  },
+  {
+    "model_id": 18,
+    "titles": [
+      "Алиса в Зазеркалье",
+      "Through the Looking-Glass",
+      "Through the Looking-Glass, and What Alice Found There",
+      "Through the Looking Glass"
+    ],
+    "authors": [
+      "Льюис Кэрролл",
+      "Lewis Carroll"
+    ]
+  },
+  {
+    "model_id": 20,
+    "titles": [
+      "Машина времени",
+      "The Time Machine"
+    ],
+    "authors": [
+      "Герберт Уэллс",
+      "H. G. Wells",
+      "H.G. Wells",
+      "Herbert George Wells"
+    ]
+  },
+  {
+    "model_id": 21,
+    "titles": [
+      "Скотный двор",
+      "Animal Farm",
+      "Animal Farm: A Fairy Story"
+    ],
+    "authors": [
+      "Джордж Оруэлл",
+      "George Orwell"
+    ]
+  },
+  {
+    "model_id": 22,
+    "titles": [
+      "Вишнёвый сад",
+      "The Cherry Orchard",
+      "Вишнëвый сад"
+    ],
+    "authors": [
+      "Антон Чехов",
+      "Anton Chekhov",
+      "Антон Павлович Чехов"
+    ]
+  },
+  {
+    "model_id": 23,
+    "titles": [
+      "Война миров",
+      "The War of the Worlds"
+    ],
+    "authors": [
+      "Герберт Уэллс",
+      "H. G. Wells",
+      "H.G. Wells",
+      "Herbert George Wells"
+    ]
+  },
+  {
+    "model_id": 24,
+    "titles": [
+      "Зов предков",
+      "The Call of the Wild"
+    ],
+    "authors": [
+      "Джек Лондон",
+      "Jack London"
+    ]
+  }
+]

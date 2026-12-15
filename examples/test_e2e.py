@@ -136,6 +136,9 @@ def test_reader_journey_survives_restart(tmp_path: Path) -> None:
         assert review.json()["user_id"] == user_id
         ranked = client.get("/api/recommendations").json()
         assert [(row["id"], row["score"]) for row in ranked] == [(candidate, 2)]
+        assert ranked[0]["relevance"] > 0
+        assert any("Каштанка" in reason for reason in ranked[0]["reasons"])
+        assert client.get(f"/api/books/{candidate}").json()["title"] == "Хамелеон"
 
     with serve_library(tmp_path) as client:
         client.headers.update(headers)

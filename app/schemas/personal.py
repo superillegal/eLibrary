@@ -21,3 +21,5 @@ class FavoriteOut(OutputModel):
 
 class RecommendationOut(BookOut):
     score: int
+    relevance: float
+    reasons: list[str]

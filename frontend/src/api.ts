@@ -47,6 +47,8 @@ export interface Favorite {
 }
 export interface Recommendation extends Book {
   score: number
+  relevance: number
+  reasons: string[]
 }
 interface Tokens {
   access_token: string
