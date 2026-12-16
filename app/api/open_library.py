@@ -6,7 +6,7 @@ from app.api.deps import CurrentUser, SessionDep
 from app.models import Book
 from app.schemas.books import BookOut
 from app.schemas.open_library import WORK_ID_PATTERN, SearchPage
-from app.services.book_import import import_work
+from app.services.book_import import import_work, link_local_books
 from app.services.open_library import OpenLibrary
 
 router = APIRouter(prefix="/open-library", tags=["Open Library"])
@@ -23,6 +23,7 @@ SearchTerm = Annotated[str | None, Query(min_length=1, max_length=250)]
 @router.get("/search", response_model=SearchPage)
 async def search_open_library(
     library: LibraryDep,
+    session: SessionDep,
     title: SearchTerm = None,
     author: SearchTerm = None,
     page: Annotated[int, Query(ge=1, le=10000)] = 1,
@@ -32,7 +33,9 @@ async def search_open_library(
     author = (author or "").strip() or None
     if not (title or author):
         raise HTTPException(422, "Укажите название книги или автора.")
-    return await library.search(title=title, author=author, page=page, limit=limit)
+    results = await library.search(title=title, author=author, page=page, limit=limit)
+    await link_local_books(session, results.items)
+    return results
 
 
 @router.post("/import/{work_id}", response_model=BookOut, status_code=201)

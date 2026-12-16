@@ -19,7 +19,12 @@ const filter = ref<ReadingStatus | ''>('')
 const favorites = ref<Favorite[]>([])
 const recommendations = ref<Recommendation[]>([])
 const recommendationPageSize = 20
-const recommendationOffset = ref(0)
+const recommendationPage = computed(() => {
+  const raw = route.query.page
+  if (typeof raw !== 'string' || !/^[1-9]\d*$/.test(raw)) return 1
+  const page = Number(raw)
+  return Number.isSafeInteger((page - 1) * recommendationPageSize) ? page : 1
+})
 const hasNextPage = ref(false)
 const authors = ref<Record<number, string>>({})
 const visible = computed(() =>
@@ -49,8 +54,9 @@ async function loadTab() {
   try {
     if (tab.value === 'recommendations') {
       // One extra row tells the UI whether to offer the next page.
+      const offset = (recommendationPage.value - 1) * recommendationPageSize
       const page = await request<Recommendation[]>(
-        `/recommendations?offset=${recommendationOffset.value}&limit=${recommendationPageSize + 1}`,
+        `/recommendations?offset=${offset}&limit=${recommendationPageSize + 1}`,
       )
       if (turn === loadId) {
         recommendations.value = page.slice(0, recommendationPageSize)
@@ -75,14 +81,11 @@ async function loadTab() {
 }
 
 function changeRecommendationPage(step: number) {
-  recommendationOffset.value += step * recommendationPageSize
-  void loadTab()
+  const page = recommendationPage.value + step
+  void router.push({ query: { ...route.query, page: page > 1 ? String(page) : undefined } })
 }
 
-watch([tab, () => user.value?.id], () => {
-  recommendationOffset.value = 0
-  void loadTab()
-}, { immediate: true })
+watch([tab, recommendationPage, () => user.value?.id], loadTab, { immediate: true })
 watch(tab, () => {
   oldPassword.value = ''
   newPassword.value = ''
@@ -258,7 +261,7 @@ async function exit() {
         <div v-else-if="error" class="error" role="alert">
           {{ error }} <button class="btn ghost" @click="loadTab">Обновить</button>
         </div>
-        <p v-else-if="!recommendations.length && recommendationOffset" class="muted">
+        <p v-else-if="!recommendations.length && recommendationPage > 1" class="muted">
           На этой странице больше нет книг.
         </p>
         <div v-else-if="!recommendations.length" class="panel empty-shelf">
@@ -287,10 +290,10 @@ async function exit() {
           </li>
         </ul>
         <nav
-          v-if="recommendationOffset || hasNextPage"
+          v-if="recommendationPage > 1 || hasNextPage"
           aria-label="Страницы рекомендаций"
         >
-          <button v-if="recommendationOffset" class="btn ghost" :disabled="loading"
+          <button v-if="recommendationPage > 1" class="btn ghost" :disabled="loading"
             @click="changeRecommendationPage(-1)">Назад</button>
           <button v-if="hasNextPage" class="btn ghost" :disabled="loading"
             @click="changeRecommendationPage(1)">Дальше</button>

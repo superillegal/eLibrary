@@ -6,10 +6,12 @@ import Icon from '../components/Icon.vue'
 
 interface Work {
   work_id: string
+  local_book_id: number | null
   title: string
   authors: string[]
   first_publish_year: number | null
   cover_url: string | null
+  importError?: string
 }
 interface SearchResults {
   page: number
@@ -28,9 +30,7 @@ const formError = ref('')
 const searchError = ref('')
 const loading = ref(false)
 const results = ref<SearchResults | null>(null)
-const busy = reactive(new Set<string>())
-const imported = reactive(new Map<string, number>())
-const importErrors = reactive(new Map<string, string>())
+const pendingImports = reactive(new Map<string, Promise<void>>())
 const failedCovers = reactive(new Set<string>())
 let searchController: AbortController | undefined
 
@@ -83,6 +83,9 @@ async function loadResults() {
   if (writer) params.set('author', writer)
   loading.value = true
   try {
+    // Take the catalog snapshot after any imports submitted from this page.
+    await Promise.all(pendingImports.values())
+    if (controller.signal.aborted) return
     const data = await request<SearchResults>(
       '/open-library/search?' + params,
       { signal: controller.signal },
@@ -129,29 +132,30 @@ function changePage(page: number) {
   })
 }
 
-async function importWork(work: Work) {
+function importWork(work: Work) {
   const id = work.work_id
-  if (busy.has(id) || imported.has(id)) return
-  busy.add(id)
-  importErrors.delete(id)
+  if (loading.value || pendingImports.has(id) || work.local_book_id != null) return
+  pendingImports.set(id, saveWork(work).finally(() => pendingImports.delete(id)))
+}
+
+async function saveWork(work: Work) {
+  work.importError = undefined
   try {
     const saved = await request<Book>(
-      `/open-library/import/${encodeURIComponent(id)}`,
+      `/open-library/import/${encodeURIComponent(work.work_id)}`,
       { method: 'POST' },
     )
-    imported.set(id, saved.id)
+    work.local_book_id = saved.id
   } catch (reason) {
     if (
       reason instanceof ApiError &&
       reason.status === 409 &&
       reason.localBookId != null
     ) {
-      imported.set(id, reason.localBookId)
+      work.local_book_id = reason.localBookId
     } else {
-      importErrors.set(id, errorText(reason))
+      work.importError = errorText(reason)
     }
-  } finally {
-    busy.delete(id)
   }
 }
 </script>
@@ -242,25 +246,25 @@ async function importWork(work: Work) {
                 · {{ work.first_publish_year }}</span
               >
             </p>
-            <p v-if="importErrors.has(work.work_id)" class="error" role="alert">
-              {{ importErrors.get(work.work_id) }}
+            <p v-if="work.importError" class="error" role="alert">
+              {{ work.importError }}
             </p>
           </div>
           <div class="work-action">
             <RouterLink
-              v-if="imported.has(work.work_id)"
+              v-if="work.local_book_id != null"
               class="btn ghost"
-              :to="'/books/' + imported.get(work.work_id)"
+              :to="'/books/' + work.local_book_id"
               >Открыть книгу <Icon name="arrow"
             /></RouterLink>
             <button
               v-else-if="user"
               class="btn ghost"
-              :disabled="busy.has(work.work_id)"
+              :disabled="pendingImports.has(work.work_id)"
               @click="importWork(work)"
             >
               <Icon name="plus" />{{
-                busy.has(work.work_id) ? 'Импортируем…' : 'Импортировать'
+                pendingImports.has(work.work_id) ? 'Импортируем…' : 'Импортировать'
               }}
             </button>
             <RouterLink v-else class="btn ghost" :to="loginLink"

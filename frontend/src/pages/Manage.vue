@@ -97,14 +97,16 @@ function contextOf(entry: Entry): string {
   return ''
 }
 
+function loadChoices() {
+  return Promise.all([listAll<Author>('/authors'), listAll<Category>('/categories')])
+}
+
 async function reload() {
   loading.value = true
   loadError.value = ''
   try {
-    const [bookList, authorList, categoryList] = await Promise.all([
-      listAll<Book>('/books'),
-      listAll<Author>('/authors'),
-      listAll<Category>('/categories'),
+    const [bookList, [authorList, categoryList]] = await Promise.all([
+      listAll<Book>('/books'), loadChoices(),
     ])
     books.value = bookList
     authors.value = authorList
@@ -154,12 +156,12 @@ function confirmRemoval(entry: Entry) {
 
 function draft(): FieldValues {
   if (tab.value === 'authors')
-    return { full_name: form.name.trim(), birth_year: Number(form.year) }
-  if (tab.value === 'categories') return { name: form.name.trim() }
+    return { full_name: form.name, birth_year: Number(form.year) }
+  if (tab.value === 'categories') return { name: form.name }
   return {
-    title: form.name.trim(),
+    title: form.name,
     publication_year: Number(form.year),
-    description: form.description.trim(),
+    description: form.description,
     author_id: Number(form.authorId),
     category_id: Number(form.categoryId),
   }
@@ -169,6 +171,20 @@ function currentValue(field: string, value: string | number): string {
   if (field === 'author_id') return authorNames.value.get(Number(value)) ?? String(value)
   if (field === 'category_id') return categoryNames.value.get(Number(value)) ?? String(value)
   return String(value)
+}
+
+async function showLatestEntry(latest: Entry) {
+  if ('title' in latest) {
+    // The other editor may have created an author or category while this form was open.
+    const [writers, genres] = await loadChoices()
+    authors.value = writers
+    categories.value = genres
+  }
+  const rows: Entry[] = 'title' in latest ? books.value
+    : 'full_name' in latest ? authors.value : categories.value
+  const index = rows.findIndex(row => row.id === latest.id)
+  if (index !== -1) rows[index] = latest
+  current.value = latest
 }
 
 async function saveEdit(path: string, entry: Entry) {
@@ -188,13 +204,31 @@ async function saveEdit(path: string, entry: Entry) {
     const disputed = keys.filter((key) => saved[key] !== expected[key])
     // A uniqueness conflict has its own message and does not change the draft.
     if (!disputed.length) throw error
-    current.value = latest
+    await showLatestEntry(latest)
     loadForm({ ...saved, ...changes })
     conflicts.value = Object.fromEntries(disputed.map((key) => [key, saved[key]]))
     actionError.value = 'Эти поля уже изменили. Сверьте черновик с актуальными значениями.'
     return false
   }
   return true
+}
+
+async function remove(path: string, entry: Entry) {
+  const expected = fieldValues(entry)
+  try {
+    await request<void>(path + '?if_unchanged=true', jsonBody('DELETE', expected))
+    return true
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 412) throw error
+    const latest = await request<Entry>(path)
+    await showLatestEntry(latest)
+    const saved = fieldValues(latest)
+    const changed = Object.entries(saved).filter(([key, value]) => value !== expected[key])
+    // A second editor may have restored the old values since the rejected request.
+    conflicts.value = changed.length ? Object.fromEntries(changed) : saved
+    actionError.value = 'Запись изменилась. Сверьте актуальные значения и подтвердите удаление.'
+    return false
+  }
 }
 
 async function submit() {
@@ -207,7 +241,7 @@ async function submit() {
     action.value === 'delete' && entry ? nameOf(entry) : form.name.trim()
   try {
     if (action.value === 'delete') {
-      await request<void>(path, { method: 'DELETE' })
+      if (!entry || !(await remove(path, entry))) return
       notice.value = `Запись «${name}» удалена.`
     } else {
       if (entry) {
@@ -434,7 +468,7 @@ onMounted(reload)
               pending
                 ? 'Подождите…'
                 : action === 'delete'
-                  ? 'Удалить'
+                  ? Object.keys(conflicts).length ? 'Удалить после сверки' : 'Удалить'
                   : Object.keys(conflicts).length
                     ? 'Сохранить после сверки'
                     : 'Сохранить'

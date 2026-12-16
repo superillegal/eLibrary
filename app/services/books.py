@@ -3,10 +3,18 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Book, Review
-from app.schemas.books import BookCreate, BookDetail, BookOut, BookPatch, BookWithRating
+from app.schemas.books import (
+    BookCreate,
+    BookDetail,
+    BookOut,
+    BookPatch,
+    BookSnapshot,
+    BookWithRating,
+)
 from app.schemas.reviews import ReviewOut
 from app.services.catalog import (
     commit_catalog_change,
+    delete_catalog_record,
     get_author,
     get_category,
     patch_catalog_record,
@@ -93,6 +101,9 @@ async def update_book(session: AsyncSession, book_id: int, data: BookPatch) -> B
     )
 
 
-async def delete_book(session: AsyncSession, book_id: int) -> None:
-    await session.delete(await get_book(session, book_id))
-    await commit_catalog_change(session, "Book could not be deleted")
+async def delete_book(
+    session: AsyncSession, book_id: int, expected: BookSnapshot | None = None
+) -> None:
+    await delete_catalog_record(
+        session, Book, book_id, expected, "Book could not be deleted"
+    )

@@ -1,21 +1,24 @@
 from collections import defaultdict
 
 from fastapi import HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import ColumnElement, delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.models import Author, Book, Category
 from app.schemas.catalog import (
-    CatalogPatch,
     AuthorCreate,
     AuthorOut,
     AuthorPatch,
+    AuthorSnapshot,
+    CatalogPatch,
     CategoryCreate,
     CategoryOut,
     CategoryPatch,
+    CategorySnapshot,
 )
+from app.schemas.common import InputModel
 
 
 async def commit_catalog_change(session: AsyncSession, conflict: str) -> None:
@@ -24,6 +27,16 @@ async def commit_catalog_change(session: AsyncSession, conflict: str) -> None:
     except (IntegrityError, StaleDataError) as error:
         await session.rollback()
         raise HTTPException(409, conflict) from error
+
+
+def record_conditions[T: (Book, Author, Category)](
+    model: type[T], record_id: int, expected: InputModel | None
+) -> list[ColumnElement[bool]]:
+    conditions = [model.id == record_id]
+    if expected is not None:
+        for field, value in expected.model_dump(exclude_unset=True).items():
+            conditions.append(getattr(model, field) == value)
+    return conditions
 
 
 async def patch_catalog_record[T: (Book, Author, Category)](
@@ -35,10 +48,7 @@ async def patch_catalog_record[T: (Book, Author, Category)](
     duplicate_message: str,
 ) -> T:
     # Testing the original values in the UPDATE also protects two concurrent writes.
-    statement = update(model).where(model.id == record_id)
-    if expected is not None:
-        for name, old_value in expected.model_dump(exclude_unset=True).items():
-            statement = statement.where(getattr(model, name) == old_value)
+    statement = update(model).where(*record_conditions(model, record_id, expected))
     values = changes.model_dump(exclude_unset=True, exclude={"expected"})
     try:
         record = await session.scalar(statement.values(**values).returning(model))
@@ -51,6 +61,25 @@ async def patch_catalog_record[T: (Book, Author, Category)](
         await session.rollback()
         raise HTTPException(409, duplicate_message) from error
     return record
+
+
+async def delete_catalog_record[T: (Book, Author, Category)](
+    session: AsyncSession,
+    model: type[T],
+    record_id: int,
+    expected: InputModel | None,
+    integrity_message: str,
+) -> None:
+    statement = delete(model).where(*record_conditions(model, record_id, expected))
+    try:
+        if await session.scalar(statement.returning(model.id)) is None:
+            if await session.get(model, record_id) is None:
+                raise HTTPException(404, f"{model.__name__} not found")
+            raise HTTPException(412, "Запись изменилась перед удалением.")
+        await session.commit()
+    except IntegrityError as error:
+        await session.rollback()
+        raise HTTPException(409, integrity_message) from error
 
 
 async def get_author(session: AsyncSession, author_id: int) -> Author:
@@ -116,9 +145,12 @@ async def update_author(
     return (await authors_with_categories(session, [author]))[0]
 
 
-async def delete_author(session: AsyncSession, author_id: int) -> None:
-    await session.delete(await get_author(session, author_id))
-    await commit_catalog_change(session, "Author is used by a book")
+async def delete_author(
+    session: AsyncSession, author_id: int, expected: AuthorSnapshot | None = None
+) -> None:
+    await delete_catalog_record(
+        session, Author, author_id, expected, "Author is used by a book"
+    )
 
 
 async def list_categories(
@@ -143,6 +175,9 @@ async def update_category(
     )
 
 
-async def delete_category(session: AsyncSession, category_id: int) -> None:
-    await session.delete(await get_category(session, category_id))
-    await commit_catalog_change(session, "Category is used by a book")
+async def delete_category(
+    session: AsyncSession, category_id: int, expected: CategorySnapshot | None = None
+) -> None:
+    await delete_catalog_record(
+        session, Category, category_id, expected, "Category is used by a book"
+    )

@@ -7,6 +7,7 @@ UNCATEGORIZED = "Без категории"
 
 class SearchItem(BaseModel):
     work_id: str
+    local_book_id: int | None = None
     title: str
     authors: list[str]
     first_publish_year: int | None

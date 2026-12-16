@@ -18,6 +18,10 @@ class BookCreate(InputModel):
     category_id: ResourceId
 
 
+class BookSnapshot(BookCreate, str_strip_whitespace=False):
+    pass
+
+
 class BookFields(CatalogPatch):
     title: Title | None = None
     description: Description | None = None
@@ -26,7 +30,7 @@ class BookFields(CatalogPatch):
     category_id: ResourceId | None = None
 
 
-class BookPatch(BookFields):
+class BookPatch(BookFields, str_strip_whitespace=True):
     expected: BookFields | None = None
 
 

@@ -260,6 +260,77 @@ async def test_sqlite_constraints_and_deletions(
         await engine.dispose()
 
 
+@pytest.mark.parametrize("offline", [False, True])
+def test_category_cleanup_preserves_links_and_retired_ids(
+    configured_database: tuple[Path, Config], offline: bool
+) -> None:
+    path, config = configured_database
+    command.upgrade(config, "0005")
+    with closing(connect(path)) as db, db:
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("INSERT INTO authors VALUES (1, 'Автор', 1800)")
+        db.execute("INSERT INTO users VALUES (1, 'А.', 'Б.', 'reader', 'hash')")
+        # A later canonical record wins over its older variant. When all spellings
+        # need trimming the earliest ID survives.
+        rows = [
+            (2, "Проза\u202f"),
+            (7, "Проза"),
+            (8, "Учебная литература\t"),
+            (20, "Учебная литература\u3000\u00a0"),
+        ]
+        db.executemany("INSERT INTO categories VALUES (?, ?)", rows)
+        db.execute("INSERT INTO categories VALUES (30, 'Удалённая категория')")
+        db.execute("DELETE FROM categories WHERE id=30")
+        db.executemany(
+            "INSERT INTO books (id, title, description, publication_year, "
+            "author_id, category_id, open_library_id) VALUES (?, ?, ?, 2000, 1, ?, ?)",
+            [
+                (i, f"Книга {i}", "Строка 1\nСтрока 2\u2028", cat, f"OL{i}W")
+                for i, (cat, _) in enumerate(rows, 1)
+            ],
+        )
+        db.execute("INSERT INTO favorites VALUES (1, 1, 4, 'completed')")
+        db.execute("INSERT INTO reviews VALUES (1, 1, 4, 5, 'Отзыв', 4)")
+
+    for migrate, revision_range in [
+        (command.upgrade, "0005:0006"),
+        (command.downgrade, "0006:0005"),
+    ]:
+        target = revision_range.split(":")[1]
+        if offline:
+            config.output_buffer = StringIO()
+            migrate(config, revision_range, sql=True)
+            with closing(connect(path)) as db:
+                db.execute("PRAGMA foreign_keys=ON")
+                db.executescript(config.output_buffer.getvalue())
+                assert db.execute("PRAGMA foreign_keys").fetchone() == (1,)
+        else:
+            migrate(config, target)
+        with closing(connect(path)) as db:
+            assert db.execute("SELECT version_num FROM alembic_version").fetchone() == (
+                target,
+            )
+            assert db.execute(
+                "SELECT id, name FROM categories ORDER BY id"
+            ).fetchall() == [(7, "Проза"), (8, "Учебная литература")]
+            assert db.execute(
+                "SELECT id, category_id, description FROM books ORDER BY id"
+            ).fetchall() == [
+                (i, cat, "Строка 1\nСтрока 2") for i, cat in enumerate([7, 7, 8, 8], 1)
+            ]
+            assert db.execute("SELECT book_id FROM favorites").fetchall() == [(4,)]
+            assert db.execute("SELECT book_id FROM reviews").fetchall() == [(4,)]
+            assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+            assert db.execute(
+                "SELECT seq FROM sqlite_sequence WHERE name='categories'"
+            ).fetchone() == (30,)
+            # Roll back this test insert so the same high-water mark can be checked after downgrade.
+            assert (
+                db.execute("INSERT INTO categories (name) VALUES ('Новая')").lastrowid
+                > 30
+            )
+
+
 def test_interrupted_ddl_is_rolled_back_and_upgrade_can_retry(
     migrated_database: tuple[Path, Config],
 ) -> None:

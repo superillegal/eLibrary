@@ -5,8 +5,20 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Author, Book, Category
-from app.schemas.open_library import WorkMetadata
+from app.schemas.open_library import SearchItem, WorkMetadata
 from app.services.open_library import OpenLibrary
+
+
+async def link_local_books(session: AsyncSession, items: list[SearchItem]) -> None:
+    if not items:
+        return
+    work_ids = {item.work_id for item in items}
+    rows = await session.execute(
+        select(Book.open_library_id, Book.id).where(Book.open_library_id.in_(work_ids))
+    )
+    local_ids = dict(rows.all())
+    for item in items:
+        item.local_book_id = local_ids.get(item.work_id)
 
 
 async def resolve_author(session: AsyncSession, work: WorkMetadata) -> int:

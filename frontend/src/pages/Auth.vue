@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { jsonBody, login, readableError, request } from '../api'
+import { ApiError, jsonBody, login, readableError, request } from '../api'
 
 const route = useRoute()
 const router = useRouter()
@@ -28,27 +28,51 @@ watch(register, () => {
   password.value = ''
 })
 
+async function createAccount(submittedUsername: string, submittedPassword: string) {
+  try {
+    await request(
+      '/auth/register',
+      jsonBody('POST', {
+        first_name: firstName.value.trim(),
+        last_name: lastName.value.trim(),
+        username: submittedUsername,
+        password: submittedPassword,
+      }),
+    )
+    return true
+  } catch (reason) {
+    if (reason instanceof ApiError && reason.status < 500) throw reason
+    // The server might have committed the account before the response was lost.
+    return false
+  }
+}
+
 async function submit() {
   if (busy.value) return
   const destination = next.value
+  const submittedUsername = username.value.trim()
+  const submittedPassword = password.value
   busy.value = true
   error.value = ''
   try {
     if (register.value) {
-      await request(
-        '/auth/register',
-        jsonBody('POST', {
-          first_name: firstName.value.trim(),
-          last_name: lastName.value.trim(),
-          username: username.value.trim(),
-          password: password.value,
-        }),
-      )
+      const confirmed = await createAccount(submittedUsername, submittedPassword)
+      await router.replace({
+        path: '/login',
+        query: { next: destination, registered: confirmed ? '1' : 'unknown' },
+      })
     }
-    await login(username.value.trim(), password.value)
+    await login(submittedUsername, submittedPassword)
     await router.replace(destination)
   } catch (reason) {
-    error.value = readableError(reason)
+    if (!register.value && route.query.registered === 'unknown' &&
+        reason instanceof ApiError && reason.status === 401 && !reason.invalidToken) {
+      await router.replace({ path: '/register', query: { next: destination } })
+      password.value = submittedPassword
+      error.value = 'Вход с этим логином и паролем отклонён. Проверьте данные и повторите регистрацию.'
+    } else {
+      error.value = readableError(reason)
+    }
   } finally {
     busy.value = false
   }
@@ -64,6 +88,13 @@ async function submit() {
       </h1>
       <p v-if="route.query.changed === '1' && !register" role="status">
         Пароль изменён. Войдите с новым паролем.
+      </p>
+      <p v-if="route.query.registered === '1' && !register" role="status">
+        {{ busy ? 'Аккаунт создан. Выполняется вход…' : 'Аккаунт создан. Введите пароль, чтобы войти.' }}
+      </p>
+      <p v-if="route.query.registered === 'unknown' && !register" role="status">
+        Результат регистрации неизвестен.
+        {{ busy ? 'Проверяем вход…' : 'Введите пароль от указанного аккаунта и попробуйте войти снова.' }}
       </p>
       <form class="stack" @submit.prevent="submit">
         <fieldset :disabled="busy" class="auth-fields">

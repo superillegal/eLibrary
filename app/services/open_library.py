@@ -162,7 +162,7 @@ class OpenLibrary:
         if not isinstance(docs, list) or type(total) is not int or total < 0:
             raise HTTPException(502, "Неожиданный формат выдачи Open Library.")
         items = []
-        for doc in docs:
+        for doc in docs[:limit]:
             if not isinstance(doc, dict):
                 continue
             identifier = _work_id(doc.get("key"))
@@ -244,8 +244,8 @@ class OpenLibrary:
             title=title,
             author_name=name,
             birth_year=_year(details.get("birth_date"), birth_date=True),
-            category=subject[:100] or UNCATEGORIZED,
+            category=subject[:100].rstrip() or UNCATEGORIZED,
             publication_year=year,
-            description=_text(description)[:10000] or MISSING_DESCRIPTION,
+            description=_text(description)[:10000].rstrip() or MISSING_DESCRIPTION,
             cover_url=cover_url,
         )

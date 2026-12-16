@@ -2,8 +2,15 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query, Response
 
-from app.api.deps import CurrentUser, SessionDep
-from app.schemas.books import BookCreate, BookDetail, BookOut, BookPatch, BookWithRating
+from app.api.deps import CurrentUser, SessionDep, delete_snapshot
+from app.schemas.books import (
+    BookCreate,
+    BookDetail,
+    BookOut,
+    BookPatch,
+    BookSnapshot,
+    BookWithRating,
+)
 from app.schemas.common import FilterId, PageLimit, PageOffset, PathId
 from app.services import books
 
@@ -46,7 +53,11 @@ async def update_book(
 
 @router.delete("/{book_id}", status_code=204)
 async def delete_book(
-    book_id: PathId, session: SessionDep, user: CurrentUser
+    book_id: PathId,
+    session: SessionDep,
+    user: CurrentUser,
+    expected: BookSnapshot | None = None,
+    if_unchanged: bool = False,
 ) -> Response:
-    await books.delete_book(session, book_id)
+    await books.delete_book(session, book_id, delete_snapshot(expected, if_unchanged))
     return Response(status_code=204)

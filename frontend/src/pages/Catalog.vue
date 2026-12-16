@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from 'vue-router'
 import {
   listAll,
   readableError,
@@ -40,6 +40,7 @@ const categoryNames = computed(
   () => new Map(categories.value.map((c) => [c.id, c.name])),
 )
 let requestId = 0
+let referenceRequestId = 0
 
 async function loadBooks() {
   const id = ++requestId
@@ -71,14 +72,19 @@ async function loadBooks() {
 }
 
 async function references() {
+  const id = ++referenceRequestId
   referenceError.value = ''
   try {
-    ;[authors.value, categories.value] = await Promise.all([
+    const [writers, genres] = await Promise.all([
       listAll<Author>('/authors'),
       listAll<Category>('/categories'),
     ])
+    if (id === referenceRequestId) {
+      authors.value = writers
+      categories.value = genres
+    }
   } catch (reason) {
-    referenceError.value = readableError(reason)
+    if (id === referenceRequestId) referenceError.value = readableError(reason)
   }
 }
 
@@ -98,13 +104,14 @@ async function setQuery(name: string, value: string) {
   if (name !== 'page') delete updated.page
   if (value) updated[name] = value
   else delete updated[name]
-  await router.push({ path: '/', query: updated })
+  const result = await router.push({ path: '/', query: updated })
+  if (isNavigationFailure(result, NavigationFailureType.duplicated)) await loadBooks()
 }
 function chosen(event: Event) {
   return (event.target as HTMLSelectElement).value
 }
 async function find() {
-  await setQuery('search', search.value.trim())
+  await Promise.all([references(), setQuery('search', search.value.trim())])
   section.value?.scrollIntoView({ block: 'start' })
 }
 </script>

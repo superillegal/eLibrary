@@ -108,3 +108,39 @@ test('namesakes can be assigned and filtered by birth year', async ({ page }) =>
   await filter.selectOption({ label: earlier })
   await expect(page.getByRole('heading', { name: 'Книги не найдены' })).toBeVisible()
 })
+
+test('reconciling a draft preserves a newly assigned author and category', async ({ page }) => {
+  const credentials = await register(page, '/manage')
+  const create = await catalogSetup(page, credentials)
+  const title = `Сверка ${credentials.username}`
+  const bookId = await create('books', {
+    title, description: 'Исходный текст', publication_year: 2000,
+    author_id: await create('authors', { full_name: credentials.username, birth_year: 1920 }),
+    category_id: await create('categories', { name: credentials.username }),
+  })
+  await page.reload()
+  await page.getByRole('button', { name: `Изменить «${title}»`, exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Описание').fill('Мой черновик')
+
+  const newName = `Новый ${credentials.username}`
+  const author_id = await create('authors', { full_name: newName, birth_year: 1960 })
+  const category_id = await create('categories', { name: newName })
+  const login = await page.request.post('/api/auth/login', { data: credentials })
+  const path = `/api/books/${bookId}`
+  const altered = await page.request.patch(path, {
+    headers: { Authorization: `Bearer ${(await login.json()).access_token}` },
+    data: { author_id, category_id, description: 'Правка другого редактора' },
+  })
+  await expect(altered).toBeOK()
+  await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await expect(dialog.getByRole('alert')).toContainText('Сверьте черновик')
+  await expect(dialog.getByLabel('Автор', { exact: true })).toHaveValue(String(author_id))
+  await expect(dialog.getByLabel('Категория', { exact: true })).toHaveValue(String(category_id))
+  await expect(dialog.getByLabel('Описание')).toHaveValue('Мой черновик')
+  await dialog.getByRole('button', { name: 'Сохранить после сверки' }).click()
+  await expect(dialog).toBeHidden()
+  expect(await (await page.request.get(path)).json()).toMatchObject({
+    author_id, category_id, description: 'Мой черновик',
+  })
+})

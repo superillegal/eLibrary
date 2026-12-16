@@ -9,7 +9,8 @@ AuthorName = Annotated[str, Field(min_length=1, max_length=200)]
 CategoryName = Annotated[str, Field(min_length=1, max_length=100)]
 
 
-class CatalogPatch(InputModel):
+class CatalogPatch(InputModel, str_strip_whitespace=False):
+    # Original values come directly from storage, including historical whitespace.
     @model_validator(mode="after")
     def check_fields(self) -> Self:
         changed = self.model_fields_set - {"expected"}
@@ -27,11 +28,15 @@ class CategoryCreate(InputModel):
     name: CategoryName
 
 
+class CategorySnapshot(CategoryCreate, str_strip_whitespace=False):
+    pass
+
+
 class CategoryFields(CatalogPatch):
     name: CategoryName | None = None
 
 
-class CategoryPatch(CategoryFields):
+class CategoryPatch(CategoryFields, str_strip_whitespace=True):
     expected: CategoryFields | None = None
 
 
@@ -45,12 +50,16 @@ class AuthorCreate(InputModel):
     birth_year: Year
 
 
+class AuthorSnapshot(AuthorCreate, str_strip_whitespace=False):
+    pass
+
+
 class AuthorFields(CatalogPatch):
     full_name: AuthorName | None = None
     birth_year: Year | None = None
 
 
-class AuthorPatch(AuthorFields):
+class AuthorPatch(AuthorFields, str_strip_whitespace=True):
     expected: AuthorFields | None = None
 
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { jsonBody, readableError, request, user } from '../api'
+import { ApiError, jsonBody, readableError, request, user } from '../api'
 import type {
   Author,
   BookDetail,
@@ -24,6 +24,9 @@ const loadError = ref('')
 const favoriteError = ref('')
 const reviewError = ref('')
 const reviewMessage = ref('')
+const reviewListError = ref('')
+const reviewBase = ref<Review>()
+const conflict = ref<'none' | 'needsRefresh' | 'ready'>('none')
 const loading = ref(true)
 const shelfReady = ref(false)
 const favoriteBusy = ref(false)
@@ -31,11 +34,28 @@ const reviewBusy = ref(false)
 const ownReview = computed(() =>
   book.value?.reviews.find((entry) => entry.user_id === user.value?.id),
 )
+const draftChanged = computed(() =>
+  rating.value !== (reviewBase.value?.rating ?? null) ||
+  reviewText.value.trim() !== (reviewBase.value?.text ?? ''),
+)
+const saveLabel = computed(() => {
+  if (conflict.value === 'needsRefresh') return 'Загрузить отзыв для сверки'
+  if (reviewBusy.value) return 'Сохраняем…'
+  if (conflict.value === 'ready') return 'Сохранить после сверки'
+  return 'Сохранить отзыв'
+})
 const loginLink = computed(() => ({
   path: '/login',
   query: { next: route.fullPath },
 }))
 let revision = 0
+let reviewRequest = 0
+
+function fillReview(review: Review | undefined) {
+  reviewBase.value = review
+  rating.value = review?.rating ?? null
+  reviewText.value = review?.text ?? ''
+}
 
 async function load() {
   const turn = ++revision
@@ -46,12 +66,13 @@ async function load() {
   favoriteError.value = ''
   reviewError.value = ''
   reviewMessage.value = ''
+  reviewListError.value = ''
+  conflict.value = 'none'
   loading.value = true
   favoriteBusy.value = false
   reviewBusy.value = false
   shelfReady.value = false
-  rating.value = null
-  reviewText.value = ''
+  fillReview(undefined)
   try {
     const data = await request<BookDetail>(
       `/books/${encodeURIComponent(bookId)}`,
@@ -64,25 +85,30 @@ async function load() {
     book.value = data
     author.value = writer.full_name
     category.value = genre.name
-    rating.value = ownReview.value?.rating ?? null
-    reviewText.value = ownReview.value?.text ?? ''
+    fillReview(ownReview.value)
   } catch (reason) {
     if (revision === turn) loadError.value = readableError(reason)
     return
   } finally {
     if (revision === turn) loading.value = false
   }
-  if (user.value) {
-    try {
-      const items = await request<Favorite[]>(
-        `/favorites?book_id=${encodeURIComponent(bookId)}&limit=1`,
-      )
-      if (revision !== turn) return
-      favorite.value = items[0] ?? null
-      shelfReady.value = true
-    } catch (reason) {
-      if (revision === turn) favoriteError.value = readableError(reason)
-    }
+  await loadFavorite()
+}
+
+async function loadFavorite() {
+  if (!book.value || !user.value || favoriteBusy.value) return
+  const turn = revision
+  favoriteBusy.value = true
+  favoriteError.value = ''
+  try {
+    const items = await request<Favorite[]>(`/favorites?book_id=${book.value.id}&limit=1`)
+    if (revision !== turn) return
+    favorite.value = items[0] ?? null
+    shelfReady.value = true
+  } catch (reason) {
+    if (revision === turn) favoriteError.value = readableError(reason)
+  } finally {
+    if (revision === turn) favoriteBusy.value = false
   }
 }
 
@@ -117,24 +143,96 @@ async function changeFavorite(status?: ReadingStatus) {
   }
 }
 
+async function refreshConflictingReview(bookId: number, turn: number) {
+  conflict.value = 'needsRefresh'
+  const previous = reviewBase.value
+  try {
+    const latest = await request<BookDetail>(`/books/${bookId}`)
+    if (revision !== turn) return
+    book.value = latest
+    reviewBase.value = ownReview.value
+    // Keep each edited field and bring untouched fields up to date.
+    if (previous && rating.value === previous.rating) {
+      rating.value = ownReview.value?.rating ?? null
+    }
+    if (previous && reviewText.value.trim() === previous.text) {
+      reviewText.value = ownReview.value?.text ?? ''
+    }
+    conflict.value = 'ready'
+    reviewError.value = 'Отзыв изменился в другой вкладке. Сверьте черновик с опубликованным отзывом.'
+  } catch (reason) {
+    if (revision !== turn) return
+    reviewError.value = 'Не удалось загрузить отзыв для сверки. Черновик сохранён в форме. ' + readableError(reason)
+  }
+}
+
+async function refreshPublishedReviews() {
+  if (!book.value) return
+  const turn = revision
+  const attempt = ++reviewRequest
+  reviewListError.value = ''
+  try {
+    const updated = await request<BookDetail>(`/books/${book.value.id}`)
+    if (revision !== turn || reviewRequest !== attempt) return
+    book.value = updated
+    if (!draftChanged.value) fillReview(ownReview.value)
+  } catch (reason) {
+    if (revision === turn && reviewRequest === attempt) {
+      reviewListError.value = 'Не удалось обновить список отзывов. ' + readableError(reason)
+    }
+  }
+}
+
 async function saveReview() {
   if (!book.value || reviewBusy.value || !rating.value) return
   const turn = revision
+  const bookId = book.value.id
+  ++reviewRequest
+  reviewListError.value = ''
   reviewBusy.value = true
   reviewError.value = ''
   reviewMessage.value = ''
   try {
+    if (conflict.value === 'needsRefresh') {
+      await refreshConflictingReview(bookId, turn)
+      return
+    }
+    const original = reviewBase.value
+    const text = reviewText.value.trim()
+    if (original && !draftChanged.value) {
+      conflict.value = 'none'
+      reviewMessage.value = 'Опубликованный отзыв совпадает с черновиком.'
+      return
+    }
+    const body = original
+      ? jsonBody('PATCH', {
+          expected: { rating: original.rating, text: original.text },
+          ...(rating.value !== original.rating && { rating: rating.value }),
+          ...(text !== original.text && { text }),
+        })
+      : jsonBody('POST', { rating: rating.value, text })
     const saved = await request<Review>(
-      `/books/${book.value.id}/review`,
-      jsonBody('PUT', { rating: rating.value, text: reviewText.value.trim() }),
+      `/books/${bookId}/review`, body,
     )
-    const updated = await request<BookDetail>(`/books/${saved.book_id}`)
     if (revision !== turn) return
-    book.value = updated
-    reviewText.value = saved.text
+    const reviews = original
+      ? book.value.reviews.map((row) => row.id === saved.id ? saved : row)
+      : [...book.value.reviews, saved]
+    book.value = {
+      ...book.value, reviews,
+      average_rating: reviews.reduce((sum, row) => sum + row.rating, 0) / reviews.length,
+    }
+    fillReview(saved)
+    conflict.value = 'none'
     reviewMessage.value = 'Отзыв сохранён.'
+    void refreshPublishedReviews()
   } catch (reason) {
-    if (revision === turn) reviewError.value = readableError(reason)
+    if (revision !== turn) return
+    if (reason instanceof ApiError && reason.status === 409) {
+      await refreshConflictingReview(bookId, turn)
+    } else {
+      reviewError.value = readableError(reason)
+    }
   } finally {
     if (revision === turn) reviewBusy.value = false
   }
@@ -217,7 +315,7 @@ async function updateStatus(event: Event) {
           </div>
           <p v-if="favoriteError" class="error" role="alert">
             {{ favoriteError }}
-            <button class="btn ghost" @click="load">Обновить</button>
+            <button class="btn ghost" :disabled="favoriteBusy" @click="loadFavorite">Обновить</button>
           </p>
         </div>
       </section>
@@ -227,6 +325,10 @@ async function updateStatus(event: Event) {
         </h2>
         <div class="review-columns">
           <div class="review-list">
+            <p v-if="reviewListError" class="error" role="alert">
+              {{ reviewListError }}
+              <button class="btn ghost" @click="refreshPublishedReviews">Обновить отзывы</button>
+            </p>
             <p v-if="!book.reviews.length" class="muted">
               У этой книги ещё нет отзывов.
             </p>
@@ -254,11 +356,12 @@ async function updateStatus(event: Event) {
             v-if="user"
             class="panel stack review-form"
             @submit.prevent="saveReview"
+            @input="reviewMessage = ''"
           >
             <h3>{{ ownReview ? 'Изменить свой отзыв' : 'Оставить отзыв' }}</h3>
             <label class="field"
               >Оценка
-              <select v-model="rating" required>
+              <select v-model="rating" aria-label="Оценка" required :disabled="reviewBusy">
                 <option :value="null" disabled>Выберите оценку</option>
                 <option v-for="n in 5" :key="n" :value="n">{{ n }} из 5</option>
               </select>
@@ -268,15 +371,25 @@ async function updateStatus(event: Event) {
                 v-model="reviewText"
                 rows="4"
                 required
+                :disabled="reviewBusy"
                 maxlength="5000"
               ></textarea>
             </label>
             <p v-if="reviewError" class="error" role="alert">
               {{ reviewError }}
             </p>
+            <div v-if="conflict === 'ready' && ownReview" class="published-review">
+              <strong>Опубликовано · {{ ownReview.rating }} из 5</strong>
+              <p>{{ ownReview.text }}</p>
+            </div>
             <p v-if="reviewMessage" role="status">{{ reviewMessage }}</p>
-            <button class="btn primary" :disabled="reviewBusy" type="submit">
-              {{ reviewBusy ? 'Сохраняем…' : 'Сохранить отзыв' }}
+            <button
+              class="btn primary"
+              :disabled="reviewBusy || (!draftChanged && conflict === 'none')"
+              :formnovalidate="conflict === 'needsRefresh'"
+              type="submit"
+            >
+              {{ saveLabel }}
             </button>
           </form>
           <RouterLink v-else class="btn ghost guest-review" :to="loginLink"
@@ -327,6 +440,7 @@ async function updateStatus(event: Event) {
   letter-spacing: 0.03em;
 }
 .book-description,
+.published-review p,
 .review-item p {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

@@ -1,13 +1,15 @@
 from fastapi import APIRouter, Response
 
-from app.api.deps import CurrentUser, SessionDep
+from app.api.deps import CurrentUser, SessionDep, delete_snapshot
 from app.schemas.catalog import (
     AuthorCreate,
     AuthorOut,
     AuthorPatch,
+    AuthorSnapshot,
     CategoryCreate,
     CategoryOut,
     CategoryPatch,
+    CategorySnapshot,
 )
 from app.schemas.common import PageLimit, PageOffset, PathId
 from app.services import catalog
@@ -44,9 +46,15 @@ async def update_author(
 
 @router.delete("/authors/{author_id}", status_code=204)
 async def delete_author(
-    author_id: PathId, session: SessionDep, user: CurrentUser
+    author_id: PathId,
+    session: SessionDep,
+    user: CurrentUser,
+    expected: AuthorSnapshot | None = None,
+    if_unchanged: bool = False,
 ) -> Response:
-    await catalog.delete_author(session, author_id)
+    await catalog.delete_author(
+        session, author_id, delete_snapshot(expected, if_unchanged)
+    )
     return Response(status_code=204)
 
 
@@ -80,7 +88,13 @@ async def update_category(
 
 @router.delete("/categories/{category_id}", status_code=204)
 async def delete_category(
-    category_id: PathId, session: SessionDep, user: CurrentUser
+    category_id: PathId,
+    session: SessionDep,
+    user: CurrentUser,
+    expected: CategorySnapshot | None = None,
+    if_unchanged: bool = False,
 ) -> Response:
-    await catalog.delete_category(session, category_id)
+    await catalog.delete_category(
+        session, category_id, delete_snapshot(expected, if_unchanged)
+    )
     return Response(status_code=204)

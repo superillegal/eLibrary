@@ -1,13 +1,17 @@
 import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from pathlib import Path
 from time import monotonic
 
 import httpx
 import pytest
+from alembic import command
+from alembic.config import Config
 from fastapi import FastAPI
 
 from app.api.open_library import get_open_library
+from app.models import Category
 from app.services.open_library import OpenLibrary
 
 
@@ -96,6 +100,7 @@ async def test_public_search(
         "items": [
             {
                 "work_id": "OL1W",
+                "local_book_id": None,
                 "title": "North",
                 "authors": ["Jane North"],
                 "first_publish_year": 1900,
@@ -103,6 +108,7 @@ async def test_public_search(
             },
             {
                 "work_id": "OL3W",
+                "local_book_id": None,
                 "title": "Untitled notes",
                 "authors": [],
                 "first_publish_year": None,
@@ -113,6 +119,44 @@ async def test_public_search(
     query = upstream.requests[0].url.params
     assert {key: query[key] for key in lookup} == lookup
     assert query["page"] == query["limit"] == "2"
+
+
+async def test_public_search_reflects_import_deletion_and_reimport(
+    client: httpx.AsyncClient, headers: dict[str, str], upstream: ExternalAPI
+) -> None:
+    upstream.work()
+    upstream.responses["/search.json"] = httpx.Response(
+        200,
+        json={
+            "numFound": 3,
+            "docs": [
+                {"key": "/works/OL3W", "title": "North"},
+                {"key": "/works/OL1W", "title": "North"},
+                {"key": "/works/OL9W", "title": "Outside the requested page"},
+            ],
+        },
+    )
+
+    async def local_ids() -> list[int | None]:
+        response = await client.get(SEARCH, params={"title": "North", "limit": 2})
+        response.raise_for_status()
+        return [item["local_book_id"] for item in response.json()["items"]]
+
+    assert await local_ids() == [None, None]
+    saved = await client.post(IMPORT, headers=headers)
+    assert saved.status_code == 201
+    old_id = saved.json()["id"]
+    assert await local_ids() == [None, old_id]
+    deleted = await client.delete(f"/api/books/{old_id}", headers=headers)
+    assert deleted.status_code == 204
+    assert await local_ids() == [None, None]
+
+    replacement = await client.post(IMPORT, headers=headers)
+    assert replacement.status_code == 201
+    new_id = replacement.json()["id"]
+    assert new_id > old_id
+    assert await local_ids() == [None, new_id]
+    assert (await client.get(f"/api/books/{old_id}")).status_code == 404
 
 
 @pytest.mark.parametrize(
@@ -237,6 +281,61 @@ async def test_import_persists_metadata_and_detects_duplicate(
     assert duplicate.headers["Location"] == f"/api/books/{book['id']}"
     assert len(upstream.requests) == count
     assert len((await client.get("/api/books")).json()) == 1
+
+
+async def test_import_strips_whitespace_at_truncation_boundary(
+    client: httpx.AsyncClient, headers: dict[str, str], upstream: ExternalAPI
+) -> None:
+    subject = "А" * 99
+    description = "Б" * 9999
+    previous = await client.post(
+        "/api/categories", json={"name": subject}, headers=headers
+    )
+    upstream.work(
+        subjects=[subject + " ещё"], description=description + "\nПродолжение"
+    )
+    imported = await client.post(IMPORT, headers=headers)
+    imported.raise_for_status()
+    assert imported.json()["category_id"] == previous.json()["id"]
+    assert imported.json()["description"] == description
+    assert len((await client.get("/api/categories")).json()) == 1
+
+
+async def test_import_after_upgrade_reuses_the_original_category_filter(
+    application: FastAPI,
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    upstream: ExternalAPI,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    monkeypatch.setenv("DATABASE_URL", application.state.settings.database_url)
+    await asyncio.to_thread(command.downgrade, config, "0005")
+    subject = "М" * 99 + " продолжение темы"
+    upstream.work(subjects=[subject])
+    first = await client.post(IMPORT, headers=headers)
+    first.raise_for_status()
+    original_category = first.json()["category_id"]
+    # Store the exact boundary value emitted by the importer running at 0005.
+    async with application.state.session_factory() as session:
+        category = await session.get(Category, original_category)
+        category.name = subject[:100]
+        await session.commit()
+
+    await asyncio.to_thread(command.upgrade, config, "head")
+    upstream.work(key="/works/OL3W", title="South", subjects=[subject])
+    upstream.responses["/works/OL3W.json"] = upstream.responses[WORK]
+    second = await client.post("/open-library/import/OL3W", headers=headers)
+    second.raise_for_status()
+    assert second.json()["category_id"] == original_category
+    assert (await client.get("/api/categories")).json() == [
+        {"id": original_category, "name": subject[:99]}
+    ]
+    filtered = await client.get("/api/books", params={"category_id": original_category})
+    assert [row["id"] for row in filtered.json()] == [
+        first.json()["id"],
+        second.json()["id"],
+    ]
 
 
 @pytest.mark.parametrize("work_date", [None, "March 1930"])

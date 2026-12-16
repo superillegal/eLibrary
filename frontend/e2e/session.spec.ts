@@ -1,7 +1,108 @@
+import { randomUUID } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
 import { register } from './reader'
 
 const profilePath = '/account?tab=profile'
+
+async function fillRegistration(page: Page) {
+  const username = `reader-${randomUUID()}`
+  const password = 'browser-test-password'
+  await page.goto(`/register?next=${encodeURIComponent(profilePath)}`)
+  await page.getByLabel('Имя', { exact: true }).fill('Саша')
+  await page.getByLabel('Фамилия', { exact: true }).fill('Тестов')
+  await page.getByLabel('Логин').fill(username)
+  await page.getByLabel('Пароль').fill(password)
+  return { username, password }
+}
+
+for (const endpoint of ['login', 'me']) {
+  test(`registration can recover when automatic sign-in loses the ${endpoint} response`, async ({ page }) => {
+    const { username, password } = await fillRegistration(page)
+    let registrations = 0
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === '/api/auth/register') registrations++
+    })
+    await page.route(`**/api/auth/${endpoint}`, route => route.abort('failed'), { times: 1 })
+    const created = page.waitForResponse('**/api/auth/register')
+    await page.getByRole('button', { name: 'Создать аккаунт' }).click()
+    expect((await created).status()).toBe(201)
+
+    await expect(page.getByRole('heading', { name: 'Вход в библиотеку' })).toBeVisible()
+    await expect(page.getByRole('status')).toContainText('Аккаунт создан. Введите пароль')
+    await expect(page.getByRole('alert')).toContainText('Не удалось связаться')
+    expect(new URL(page.url()).searchParams.get('next')).toBe(profilePath)
+    await expect(page.getByLabel('Логин')).toHaveValue(username)
+    await expect(page.getByLabel('Пароль')).toHaveValue('')
+    await page.getByLabel('Пароль').fill(password)
+    await page.getByRole('button', { name: 'Войти', exact: true }).click()
+    await expect(page).toHaveURL(profilePath)
+    await expect(page.getByText(username, { exact: true })).toBeVisible()
+    expect(registrations).toBe(1)
+  })
+}
+
+for (const interruptLogin of [false, true]) {
+  test(`a lost registration acknowledgement is recovered by ${interruptLogin ? 'retrying sign-in' : 'automatic sign-in'}`, async ({ page }) => {
+    const { username, password } = await fillRegistration(page)
+    const registrationStatuses: number[] = []
+    await page.route('**/api/auth/register', async route => {
+      const response = await route.fetch()
+      registrationStatuses.push(response.status())
+      await route.abort('failed')
+    })
+    if (interruptLogin) {
+      await page.route('**/api/auth/login', route => route.abort('failed'), { times: 1 })
+    }
+
+    await page.getByRole('button', { name: 'Создать аккаунт' }).click()
+    if (interruptLogin) {
+      await expect(page.getByRole('status')).toContainText('Результат регистрации неизвестен')
+      await expect(page.getByRole('alert')).toContainText('Не удалось связаться')
+      await expect(page.getByLabel('Логин')).toHaveValue(username)
+      await page.getByLabel('Пароль').fill(password)
+      await page.getByRole('button', { name: 'Войти', exact: true }).click()
+    }
+    await expect(page).toHaveURL(profilePath)
+    await expect(page.getByText(username, { exact: true })).toBeVisible()
+    expect(registrationStatuses).toEqual([201])
+  })
+}
+
+test('a registration request that never reached the server can be retried after sign-in is rejected', async ({ page }) => {
+  const { username, password } = await fillRegistration(page)
+  await page.route('**/api/auth/register', route => route.abort('failed'), { times: 1 })
+  const signIn = page.waitForResponse('**/api/auth/login')
+  await page.getByRole('button', { name: 'Создать аккаунт' }).click()
+  expect((await signIn).status()).toBe(401)
+  await expect(page.getByRole('heading', { name: 'Регистрация' })).toBeVisible()
+  await expect(page.getByRole('alert')).toContainText('Проверьте данные и повторите регистрацию')
+  await expect(page.getByLabel('Логин')).toHaveValue(username)
+  await expect(page.getByLabel('Пароль')).toHaveValue(password)
+  const created = page.waitForResponse('**/api/auth/register')
+  await page.getByRole('button', { name: 'Создать аккаунт' }).click()
+  expect((await created).status()).toBe(201)
+  await expect(page).toHaveURL(profilePath)
+  await expect(page.getByText(username, { exact: true })).toBeVisible()
+})
+
+test('a username conflict stays on registration without attempting sign-in', async ({ page }) => {
+  const { username } = await fillRegistration(page)
+  const existing = await page.request.post('/api/auth/register', {
+    data: { username, password: 'different-password', first_name: 'Другой', last_name: 'Читатель' },
+  })
+  expect(existing.status()).toBe(201)
+  const authPaths: string[] = []
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (path.startsWith('/api/auth/')) authPaths.push(path)
+  })
+  const conflict = page.waitForResponse('**/api/auth/register')
+  await page.getByRole('button', { name: 'Создать аккаунт' }).click()
+  expect((await conflict).status()).toBe(409)
+  await expect(page.getByRole('alert')).toContainText('Имя пользователя уже занято')
+  await expect(page.getByRole('heading', { name: 'Регистрация' })).toBeVisible()
+  expect(authPaths).toEqual(['/api/auth/register'])
+})
 
 async function invalidateAccess(page: Page, invalidateRefresh = false) {
   // Skip waiting for JWT expiry. The actual API rejects these credentials with 401.
