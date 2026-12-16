@@ -49,6 +49,7 @@ async def recommend_books(
                 None if category == UNCATEGORIZED else book.category_id,
                 author,
                 birth_year,
+                book.open_library_id,
             )
         )
     ranked = await asyncio.to_thread(rank_shelf, catalog, completed, reviews)

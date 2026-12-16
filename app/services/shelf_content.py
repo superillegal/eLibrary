@@ -19,6 +19,7 @@ class ShelfBook:
     category_id: int | None
     author_name: str
     author_birth_year: int | None = None
+    open_library_id: str | None = None
 
 
 @dataclass(frozen=True)

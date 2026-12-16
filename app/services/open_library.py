@@ -26,15 +26,45 @@ def _list(value: object) -> list:
     return value if isinstance(value, list) else []
 
 
-def _year(value: object) -> int | None:
-    if type(value) is int and 1 <= value <= 9999:
-        return value
+_BCE_OR_NEGATIVE = re.compile(
+    r"(?<![a-z])b\.?\s*c(?:\.?\s*e)?\.?(?![a-z])|\bbefore (?:christ|(?:the )?common era)\b"
+    r"|^[−-]\s*[0-9]|(?<!\w)[−-][0-9]",
+    re.I,
+)
+_COMMON_ERA = re.compile(r"(?<![a-z])(?:a\.?\s*d|c\.?\s*e)\.?(?![a-z])", re.I)
+_MONTH = (
+    r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+    r"jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"
+)
+_DAY = r"[0-9]{1,2}(?:st|nd|rd|th)?"
+_SHORT_YEAR_DATE = re.compile(
+    rf"(?:(?:circa|ca\.?|c\.)\s*|(?:{_DAY}\s+{_MONTH}|{_MONTH}\s+{_DAY}),?\s+)?"
+    r"([0-9]{1,2})\??",
+    re.I,
+)
+
+
+def _year(value: object, *, birth_date: bool = False) -> int | None:
     date = _text(value)
-    if re.search(r"\bB\.?C\b", date, re.IGNORECASE):
-        return None
-    match = re.search(r"\b([0-9]{4})\b", date)
-    if match:
-        return int(match[1]) or None
+    if type(value) is int:
+        if 1 <= value <= 9999:
+            return value
+    elif not _BCE_OR_NEGATIVE.search(date):
+        date = _COMMON_ERA.sub(" ", date).strip()
+        # A one- or two-digit token might be a day. Only accept it as the
+        # year in a recognizable date or when it stands on its own.
+        match = re.search(r"\b([0-9]{3,})\b", date) or _SHORT_YEAR_DATE.fullmatch(date)
+        if not match:
+            return None
+        digits = match[1].lstrip("0")
+        if 1 <= len(digits) <= 4:
+            return int(digits)
+
+    if birth_date:
+        # A known out-of-range birth date rules out every local namesake.
+        raise HTTPException(
+            422, "Год рождения автора должен быть в диапазоне от 1 до 9999 н. э."
+        )
     return None
 
 
@@ -213,7 +243,7 @@ class OpenLibrary:
             work_id=work_id,
             title=title,
             author_name=name,
-            birth_year=_year(details.get("birth_date")),
+            birth_year=_year(details.get("birth_date"), birth_date=True),
             category=subject[:100] or UNCATEGORIZED,
             publication_year=year,
             description=_text(description)[:10000] or MISSING_DESCRIPTION,

@@ -334,3 +334,63 @@ async def test_namesakes_with_same_title_are_separate_works(
     rows = (await client.get(ENDPOINT, headers=headers)).json()
     assert [row["id"] for row in rows] == [other_id]
     assert all("Тот же автор" not in reason for reason in rows[0]["reasons"])
+
+
+@pytest.mark.parametrize(
+    ("title", "author"),
+    [("Избранное", "Составитель"), ("Машина времени", "Герберт Уэллс")],
+)
+async def test_open_library_ids_distinguish_works_with_matching_metadata(
+    application: FastAPI, client: AsyncClient, headers: Headers, title: str, author: str
+) -> None:
+    history, manual, related = await seed_catalog(
+        application,
+        [
+            ("1984", "Джордж Оруэлл", "Проза", "Слежка и цензура."),
+            (title, author, "Проза", "Морские рассказы."),
+            ("Радиоастрономия", "Наблюдатель", "Наука", ASTRONOMY),
+        ],
+    )
+
+    async def add_import(work_id: str, year: int, description: str) -> int:
+        async with application.state.session_factory() as session:
+            original = await session.get(Book, manual)
+            book = Book(
+                title=title,
+                author_id=original.author_id,
+                category_id=original.category_id,
+                description=description,
+                publication_year=year,
+                open_library_id=work_id,
+            )
+            session.add(book)
+            await session.commit()
+            return book.id
+
+    async def picks() -> dict[int, dict]:
+        response = await client.get(ENDPOINT, headers=headers)
+        response.raise_for_status()
+        return {row["id"]: row for row in response.json()}
+
+    first = await add_import("OL1001W", 1980, ASTRONOMY)
+    await rate(client, headers, history, 5)
+    assert len({manual, first}.intersection(await picks())) == 1
+    await rate(client, headers, manual, 5)
+    assert {manual, first}.isdisjoint(await picks())
+
+    second = await add_import("OL1002W", 1999, "Морские рассказы.")
+    rows = await picks()
+    assert rows[first]["open_library_id"] == "OL1001W"
+    assert rows[second]["open_library_id"] == "OL1002W"
+    assert manual not in rows
+    for book_id in (first, second):
+        assert all("по модели" not in reason for reason in rows[book_id]["reasons"])
+
+    # Keep only the two conflicting reviews. Each applies to its own work.
+    await rate(client, headers, history, 3)
+    await rate(client, headers, manual, 3)
+    await complete(client, headers, first)
+    assert second in await picks()
+    await rate(client, headers, first, 5)
+    await rate(client, headers, second, 1)
+    assert set(await picks()) == {related}

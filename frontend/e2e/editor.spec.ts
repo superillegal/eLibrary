@@ -1,16 +1,20 @@
 import { expect, test, type Page } from '@playwright/test'
 import { register } from './reader'
 
-async function openEditors(first: Page, second: Page) {
-  const credentials = await register(first, '/manage')
-  const login = await first.request.post('/api/auth/login', { data: credentials })
+async function catalogSetup(page: Page, credentials: { username: string, password: string }) {
+  const login = await page.request.post('/api/auth/login', { data: credentials })
   await expect(login).toBeOK()
   const headers = { Authorization: `Bearer ${(await login.json()).access_token}` }
-  async function create(path: string, data: object): Promise<number> {
-    const response = await first.request.post(`/api/${path}`, { headers, data })
+  return async (path: string, data: object): Promise<number> => {
+    const response = await page.request.post(`/api/${path}`, { headers, data })
     await expect(response).toBeOK()
     return (await response.json()).id
   }
+}
+
+async function openEditors(first: Page, second: Page) {
+  const credentials = await register(first, '/manage')
+  const create = await catalogSetup(first, credentials)
   const title = `Книга ${credentials.username}`
   const author_id = await create('authors', { full_name: credentials.username, birth_year: 1975 })
   const category_id = await create('categories', { name: credentials.username })
@@ -67,4 +71,40 @@ test('a stale editor keeps the draft until the reader reconciles it', async ({ c
   expect(await (await page.request.get(path)).json()).toMatchObject({
     publication_year: 2025, description: 'Согласованное описание',
   })
+})
+
+test('namesakes can be assigned and filtered by birth year', async ({ page }) => {
+  const credentials = await register(page, '/manage')
+  const create = await catalogSetup(page, credentials)
+  const name = `Автор ${credentials.username}`
+  const title = `Книга ${credentials.username}`
+  await create('authors', { full_name: name, birth_year: 1900 })
+  const laterId = await create('authors', { full_name: name, birth_year: 1950 })
+  await create('categories', { name: credentials.username })
+
+  await page.reload()
+  await page.getByRole('button', { name: 'Добавить книгу' }).click()
+  const dialog = page.getByRole('dialog')
+  const earlier = `${name} (1900 г. р.)`
+  const later = `${name} (1950 г. р.)`
+  const author = dialog.getByLabel('Автор', { exact: true })
+  await expect(author.getByRole('option', { name: earlier, exact: true })).toHaveCount(1)
+  await author.selectOption({ label: later })
+  await dialog.getByLabel('Название').fill(title)
+  await dialog.getByLabel('Категория').selectOption({ label: credentials.username })
+  await dialog.getByLabel('Год издания').fill('2001')
+  await dialog.getByLabel('Описание').fill('Книга второго автора.')
+  const saved = page.waitForResponse(response =>
+    response.url().endsWith('/api/books') && response.request().method() === 'POST',
+  )
+  await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  expect(await (await saved).json()).toMatchObject({ title, author_id: laterId })
+  await expect(dialog).toBeHidden()
+
+  await page.goto('/')
+  const filter = page.getByLabel('Фильтр по автору')
+  await filter.selectOption({ label: later })
+  await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible()
+  await filter.selectOption({ label: earlier })
+  await expect(page.getByRole('heading', { name: 'Книги не найдены' })).toBeVisible()
 })

@@ -9,6 +9,7 @@ import {
   type Book,
   type Category,
 } from '../api'
+import { authorLabels } from '../authors'
 import BookCover from '../components/BookCover.vue'
 import Icon from '../components/Icon.vue'
 
@@ -34,9 +35,7 @@ const page = computed(() =>
 const filtered = computed(() =>
   ['search', 'author', 'category', 'year'].some((k) => query(k)),
 )
-const authorNames = computed(
-  () => new Map(authors.value.map((a) => [a.id, a.full_name])),
-)
+const authorNames = computed(() => authorLabels(authors.value))
 const categoryNames = computed(
   () => new Map(categories.value.map((c) => [c.id, c.name])),
 )
@@ -156,7 +155,7 @@ async function find() {
         >
           <option value="">Все авторы</option>
           <option v-for="a in authors" :value="a.id" :key="a.id">
-            {{ a.full_name }}
+            {{ authorNames.get(a.id) }}
           </option>
         </select>
         <select

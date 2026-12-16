@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ApiError, jsonBody, listAll, readableError, request } from '../api'
 import type { Author, Book, Category } from '../api'
+import { authorLabels } from '../authors'
 
 type Tab = 'books' | 'authors' | 'categories'
 type Entry = Book | Author | Category
@@ -65,9 +66,7 @@ const entries = computed<Entry[]>(() => {
   if (tab.value === 'categories') return categories.value
   return books.value
 })
-const authorNames = computed(
-  () => new Map(authors.value.map((author) => [author.id, author.full_name])),
-)
+const authorNames = computed(() => authorLabels(authors.value))
 const categoryNames = computed(
   () =>
     new Map(categories.value.map((category) => [category.id, category.name])),
@@ -80,7 +79,7 @@ const missingParents = computed(
 
 function nameOf(entry: Entry): string {
   if ('title' in entry) return entry.title
-  if ('full_name' in entry) return entry.full_name
+  if ('full_name' in entry) return authorNames.value.get(entry.id) ?? entry.full_name
   return entry.name
 }
 
@@ -93,7 +92,8 @@ function contextOf(entry: Entry): string {
     ]
       .filter(Boolean)
       .join(' · ')
-  if ('birth_year' in entry) return `Год рождения · ${entry.birth_year}`
+  if ('birth_year' in entry && nameOf(entry) === entry.full_name)
+    return `Год рождения · ${entry.birth_year}`
   return ''
 }
 
@@ -369,7 +369,7 @@ onMounted(reload)
                   :key="author.id"
                   :value="String(author.id)"
                 >
-                  {{ author.full_name }}
+                  {{ authorNames.get(author.id) }}
                 </option>
               </select>
             </label>

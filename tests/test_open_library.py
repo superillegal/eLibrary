@@ -126,6 +126,88 @@ async def test_invalid_queries_skip_external_http(
     assert not upstream.requests
 
 
+async def test_search_displays_only_supported_calendar_years(
+    client: httpx.AsyncClient, upstream: ExternalAPI
+) -> None:
+    years = [
+        ("1", 1),
+        ("AD 42", 42),
+        ("c. 65", 65),
+        ("6 June 73", 73),
+        ("973", 973),
+        ("September 6, 973", 973),
+        ("9999", 9999),
+        ("1875-06-06", 1875),
+        ("1000 BCE", None),
+        ("44 B.C.", None),
+        ("B.C.E. 1000", None),
+        ("45 before the Common Era", None),
+        ("-1000", None),
+        ("- 1000", None),
+        ("−0973-06-06", None),
+        (0, None),
+        ("10000", None),
+        ("June 6", None),
+    ]
+    docs = [
+        {"key": f"/works/OL{i}W", "title": "North", "first_publish_year": value}
+        for i, (value, _) in enumerate(years, 1)
+    ]
+    upstream.responses["/search.json"] = httpx.Response(
+        200, json={"docs": docs, "numFound": len(docs)}
+    )
+    response = await client.get(SEARCH, params={"title": "North"})
+    assert response.status_code == 200
+    assert [item["first_publish_year"] for item in response.json()["items"]] == [
+        expected for _, expected in years
+    ]
+
+
+async def test_import_uses_historical_dates_to_match_namesakes(
+    client: httpx.AsyncClient, headers: dict[str, str], upstream: ExternalAPI
+) -> None:
+    authors = {}
+    for year in (1973, 973):
+        author = await client.post(
+            "/api/authors",
+            json={"full_name": "Jane North", "birth_year": year},
+            headers=headers,
+        )
+        assert author.status_code == 201
+        authors[year] = author.json()["id"]
+    upstream.work(first_publish_date="September 6, 998")
+    upstream.responses[AUTHOR] = httpx.Response(
+        200, json={"name": "Jane North", "birth_date": "973"}
+    )
+    response = await client.post(IMPORT, headers=headers)
+    assert response.status_code == 201
+    assert response.json()["author_id"] == authors[973]
+    assert response.json()["publication_year"] == 998
+
+
+@pytest.mark.parametrize("birth_date", ["1000 BCE", "-1000", 0, "10000"])
+async def test_import_rejects_out_of_range_birth_even_with_a_single_namesake(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    upstream: ExternalAPI,
+    birth_date: object,
+) -> None:
+    author = await client.post(
+        "/api/authors",
+        json={"full_name": "Jane North", "birth_year": 1000},
+        headers=headers,
+    )
+    assert author.status_code == 201
+    upstream.work()
+    upstream.responses[AUTHOR] = httpx.Response(
+        200, json={"name": "Jane North", "birth_date": birth_date}
+    )
+    assert (await client.post(IMPORT, headers=headers)).status_code == 422
+    assert len((await client.get("/api/authors")).json()) == 1
+    for resource in ("categories", "books"):
+        assert (await client.get(f"/api/{resource}")).json() == []
+
+
 async def test_import_persists_metadata_and_detects_duplicate(
     client: httpx.AsyncClient, headers: dict[str, str], upstream: ExternalAPI
 ) -> None:
@@ -219,7 +301,14 @@ async def test_unknown_birth_year_never_invents_or_guesses_author(
 
 
 @pytest.mark.parametrize(
-    "work_changes", [{"title": ""}, {"authors": []}, {"first_publish_date": None}]
+    "work_changes",
+    [
+        {"title": ""},
+        {"authors": []},
+        {"first_publish_date": None},
+        {"first_publish_date": "1000 BCE"},
+        {"first_publish_date": "-0973"},
+    ],
 )
 async def test_incomplete_works_do_not_pollute_catalog(
     client: httpx.AsyncClient,

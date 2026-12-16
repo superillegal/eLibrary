@@ -16,29 +16,51 @@ class ShelfPick:
     reasons: list[str]
 
 
+def _identify_works(
+    catalog: list[ShelfBook],
+) -> tuple[dict[int, str | int], dict[int, int | None]]:
+    """Resolve edition identity and model coverage from the current catalogue."""
+    slots = {book.id: snapshot_id(book.title, book.author_name) for book in catalog}
+    editions: dict[tuple[int | str, int | None], list[ShelfBook]] = defaultdict(list)
+    for book in catalog:
+        slot = slots[book.id]
+        if slot is None:
+            alias = (book.title.strip().casefold(), book.author_id)
+        else:
+            alias = (slot, book.author_birth_year)
+        editions[alias].append(book)
+
+    works: dict[int, str | int] = {}
+    works_by_slot: dict[int, set[str | int]] = defaultdict(set)
+    for group in editions.values():
+        imported_ids = {b.open_library_id for b in group if b.open_library_id}
+        # A manual edition inherits the single matching work ID. With several
+        # conflicting IDs there is no evidence for assigning it to any of them.
+        inferred: str | int | None = None
+        if len(imported_ids) == 1:
+            inferred = next(iter(imported_ids))
+        elif not imported_ids:
+            inferred = group[0].id
+        for book in group:
+            work = book.open_library_id or inferred or book.id
+            works[book.id] = work
+            slot = slots[book.id]
+            if slot is not None:
+                works_by_slot[slot].add(work)
+
+    return works, {
+        book_id: slot if slot is not None and len(works_by_slot[slot]) == 1 else None
+        for book_id, slot in slots.items()
+    }
+
+
 def rank_shelf(
     catalog: list[ShelfBook], completed: set[int], reviews: list[tuple[int, int]]
 ) -> list[ShelfPick]:
     """Reviews arrive in update order. Completions have no recorded chronology."""
     by_id = {book.id: book for book in catalog}
-    slots = {book.id: snapshot_id(book.title, book.author_name) for book in catalog}
-    # Translations of a known work share its slot. Different birth years
-    # distinguish namesakes whose books match the same title/author aliases.
-    years_by_slot: dict[int, set[int | None]] = defaultdict(set)
-    works = {}
-    for book in catalog:
-        slot = slots[book.id]
-        if slot is None:
-            works[book.id] = (book.title.strip().casefold(), book.author_id)
-        else:
-            years_by_slot[slot].add(book.author_birth_year)
-            works[book.id] = (slot, book.author_birth_year)
-    # When a slot is ambiguous, use catalogue evidence for those works.
-    slots = {
-        book_id: slot if slot is not None and len(years_by_slot[slot]) == 1 else None
-        for book_id, slot in slots.items()
-    }
-    inputs: dict[tuple[int | str, int | None], tuple[int, int | None]] = {}
+    works, slots = _identify_works(catalog)
+    inputs: dict[str | int, tuple[int, int | None]] = {}
     for book_id in sorted(completed):
         if book_id in by_id:
             inputs.setdefault(works[book_id], (book_id, None))
@@ -83,7 +105,7 @@ def rank_shelf(
         for b in completed
         if b in by_id and by_id[b].category_id is not None
     )
-    best_editions: dict[tuple[int | str, int | None], ShelfPick] = {}
+    best_editions: dict[str | int, ShelfPick] = {}
     for book in sorted(catalog, key=lambda b: b.id):
         key = works[book.id]
         if key in inputs:

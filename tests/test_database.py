@@ -20,7 +20,7 @@ TABLES = {"users", "authors", "categories", "books", "favorites", "reviews"}
 
 
 @pytest.fixture
-def migrated_database(
+def configured_database(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[Path, Config]:
     path = tmp_path / "schema-test.sqlite3"
@@ -28,6 +28,12 @@ def migrated_database(
     monkeypatch.setenv("DATABASE_URL", url)
     config = Config(str(ROOT / "alembic.ini"))
     config.set_main_option("sqlalchemy.url", url)
+    return path, config
+
+
+@pytest.fixture
+def migrated_database(configured_database: tuple[Path, Config]) -> tuple[Path, Config]:
+    path, config = configured_database
     command.upgrade(config, "head")
     return path, config
 
@@ -120,6 +126,78 @@ def test_open_library_migration_preserves_reader_data(
             (2, 5, "Отзыв")
         ]
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+@pytest.mark.parametrize("offline", [False, True])
+def test_stable_ids_migration_preserves_library_and_book_sequence(
+    configured_database: tuple[Path, Config], offline: bool
+) -> None:
+    path, config = configured_database
+    command.upgrade(config, "0004")
+    with closing(connect(path)) as db:
+        db.executescript(
+            """
+            PRAGMA foreign_keys=ON;
+            INSERT INTO authors VALUES (12, 'Автор', 1800);
+            INSERT INTO categories VALUES (14, 'Проза');
+            INSERT INTO users VALUES (7, 'А.', 'Б.', 'reader', 'hash');
+            INSERT INTO books VALUES
+                (17, 'Книга', 'Текст', 1850, 12, 14, 'OL10W', 'https://example.org/1.jpg'),
+                (97, 'Удалённая', 'Текст', 1851, 12, 14, NULL, NULL);
+            DELETE FROM books WHERE id = 97;
+            INSERT INTO favorites VALUES (32, 7, 17, 'completed');
+            INSERT INTO reviews VALUES (4, 7, 17, 5, 'Отзыв', 23);
+            """
+        )
+        contents = {
+            table: db.execute(f"SELECT * FROM {table}").fetchall() for table in TABLES
+        }
+        indexes = db.execute(
+            "SELECT name, sql FROM sqlite_master WHERE type='index' ORDER BY name"
+        ).fetchall()
+
+    for migrate, revision_range in [
+        (command.upgrade, "0004:0005"),
+        (command.downgrade, "0005:0004"),
+    ]:
+        target = revision_range.split(":")[1]
+        if offline:
+            output = StringIO()
+            config.output_buffer = output
+            migrate(config, revision_range, sql=True)
+            with closing(connect(path)) as db:
+                db.execute("PRAGMA foreign_keys=ON")
+                db.executescript(output.getvalue())
+                assert db.execute("PRAGMA foreign_keys").fetchone() == (1,)
+        else:
+            migrate(config, target)
+
+        with closing(connect(path)) as db:
+            assert db.execute("SELECT version_num FROM alembic_version").fetchone() == (
+                target,
+            )
+            assert db.execute(
+                "SELECT seq FROM sqlite_sequence WHERE name='books'"
+            ).fetchone() == (97,)
+            assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+            assert (
+                db.execute(
+                    "SELECT name, sql FROM sqlite_master WHERE type='index' ORDER BY name"
+                ).fetchall()
+                == indexes
+            )
+            for table, rows in contents.items():
+                assert db.execute(f"SELECT * FROM {table}").fetchall() == rows
+            for table in ("authors", "categories", "favorites"):
+                ddl = db.execute(
+                    "SELECT sql FROM sqlite_master WHERE name=?", (table,)
+                ).fetchone()[0]
+                assert ("AUTOINCREMENT" in ddl) == (target == "0005")
+                if target == "0005":
+                    seq = db.execute(
+                        "SELECT seq FROM sqlite_sequence WHERE name=?", (table,)
+                    ).fetchone()
+                    assert seq == (contents[table][0][0],)
 
 
 async def test_sqlite_constraints_and_deletions(

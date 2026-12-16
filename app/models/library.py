@@ -37,6 +37,7 @@ class Author(Base):
     __table_args__ = (
         UniqueConstraint("full_name", "birth_year", name="uq_author_identity"),
         CheckConstraint("birth_year BETWEEN 1 AND 9999", name="ck_author_year"),
+        {"sqlite_autoincrement": True},
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -46,6 +47,7 @@ class Author(Base):
 
 class Category(Base):
     __tablename__ = "categories"
+    __table_args__ = {"sqlite_autoincrement": True}
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(100), unique=True)
@@ -82,6 +84,7 @@ class Favorite(Base):
     __table_args__ = (
         UniqueConstraint("user_id", "book_id", name="uq_favorite_reader_book"),
         Index("ix_favorites_reader_status", "user_id", "reading_status"),
+        {"sqlite_autoincrement": True},
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
